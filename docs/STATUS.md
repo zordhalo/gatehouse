@@ -1,0 +1,54 @@
+# Build status (handoff file)
+
+**Any new session, on any account, reads this file first.** It is the single source of truth for
+where the build is. Update it in the same commit as every step's work, then push.
+
+## Resume prompt (paste into a fresh Claude Code session started in `~/zGithub/gatehouse`)
+
+```
+We're mid-build on Gatehouse for a hackathon (freeze 19:00 ET). Read docs/STATUS.md, then
+docs/plan/README.md, then the plan file for the current step. Run `git log --oneline -15` and
+`git status`. Confirm the stack is up (`docker compose ps`, curl localhost:8080/api/health).
+Continue the current step from its first unchecked exit criterion. Update docs/STATUS.md and push
+after each commit.
+```
+
+## Current state
+
+| Field | Value |
+|---|---|
+| Current step | 0, harness (not started) |
+| Last green commit | fa62627 (plans only, no app code yet) |
+| Stack running | no |
+| Open blockers/majors | none |
+| Addenda received | none |
+| Next action | install harness per docs/plan/step-00-harness.md |
+
+## Step log
+
+| Step | Status | Commit | Tests | Reviews | Notes |
+|---|---|---|---|---|---|
+| 0 harness | todo | | | | |
+| 1 skeleton | todo | | | | |
+| 2 auth/orgs | todo | | | | |
+| 3 events | todo | | | | |
+| 4 orders | todo | | | | |
+| 5 refunds/ledger | todo | | | | |
+| 6 waitlist | todo | | | | |
+| 7 check-in/CSV/covers | todo | | | | |
+| 8 webhooks | todo | | | | |
+| 9 load | todo | | | | |
+| 10 hardening/docs | todo | | | | |
+| 11 post-quantum | todo (after freeze) | | | | |
+
+## Account-swap notes
+
+- Everything that matters is in this repo and pushed: spec, research, plans, decisions, reviews,
+  code, tests. Nothing lives only in a chat.
+- Claude Code transcripts, `~/.claude` settings, skills and memory are local files and survive a
+  `/login` to another account on this machine. `claude --resume` lists earlier sessions.
+- Reviewer and builder subagents are stateless: re-spawn them from `docs/plan/review-protocol.md`.
+- Background agents that were running when limits hit are lost: check `docs/reviews/` for what
+  landed, and re-run the missing ones.
+- Chat logs for submission: copy every session in `~/.claude/projects/*gatehouse*/` (both
+  accounts' sessions land in the same folder when run from this repo) in step 10.

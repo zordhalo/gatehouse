@@ -1,5 +1,7 @@
 # Gatehouse build plan (master)
 
+**Resuming or switching accounts? Read [../STATUS.md](../STATUS.md) first.**
+
 This is the entry point. Every step has its own plan file; every step ends in a review gate run by
 at least three reviewer agents (see [review-protocol.md](review-protocol.md)). Research that fed this
 plan lives in [`../research/`](../research/); [`../research/00-build-plan.md`](../research/00-build-plan.md)
