@@ -10,6 +10,8 @@ test('T11-37/38 seal and open round trip; plaintext rows (before the flag) still
   assert.ok(!enc.toString('latin1').includes('whsec_abc'), 'no plaintext in the sealed bytes');
   assert.equal(secretOf({ id: 'wh_a', secret: 'enc:v1', secret_enc: enc }), 'whsec_abc');
   assert.equal(secretOf({ id: 'wh_b', secret: 'whsec_plain', secret_enc: null }), 'whsec_plain');
+  // gate C3: the marker without sealed bytes is unreadable, never used as an HMAC key
+  assert.throws(() => secretOf({ id: 'wh_c', secret: 'enc:v1', secret_enc: null }), { code: 'SECRET_UNREADABLE' });
 });
 
 test('T11-39 tamper or swap between webhooks fails closed with SECRET_UNREADABLE', () => {

@@ -91,7 +91,7 @@ Facts the code relies on:
 
 ## 4. Features
 
-All flags default to off. `docker-compose.pq.yml` is an override that turns on `PQ_WEBHOOK_SIGNING` and `PQ_TICKET_PROOF` and sets nothing else. It holds no key material.
+All flags default to off. `docker-compose.pq.yml` is an override that turns on `PQ_WEBHOOK_SIGNING`, `PQ_TICKET_PROOF` and `WEBHOOK_SECRET_ENCRYPTION`, and requires `GATEHOUSE_PQ_SIGNING_SEED` and `GATEHOUSE_PQ_KEM_SEED` from the host environment (compose refuses to start without them). It holds no key material.
 
 | Flag | Effect |
 |---|---|
@@ -105,7 +105,7 @@ Flag values are `on`, `true` or `1` for on, and empty, `off`, `false` or `0` for
 ### 4.0 Key management (`src/crypto/pq.ts`)
 
 - One ML-DSA-65 key signs both webhooks and ticket proofs. `initPq` runs once at boot and creates the signer only if a PQ flag is on.
-- The seed comes from `GATEHOUSE_PQ_SIGNING_SEED`. If that is not set, 32 random bytes are generated once and stored in `app_config` under `pq_signing_seed` (insert if absent). A restart keeps the same key.
+- The seed comes from `GATEHOUSE_PQ_SIGNING_SEED` (exactly 32 bytes, strict base64url) and nowhere else: with a signing flag on and no seed, boot fails. It is never stored in the database, so a database dump cannot be used to forge signatures or ticket proofs (review gate C2).
 - The keypair is derived from the seed with `createPrivateKey({key: seed, format: 'raw-seed', asymmetricKeyType: 'ml-dsa-65'})`.
 - `kid` is `base64url(first 16 bytes of sha256(raw public key))`. It is derived, stable and not secret.
 - Domain separation: webhooks sign with context `gatehouse-webhook-v1`. Tickets sign with context `gatehouse-ticket-v1`. A webhook signature never verifies as a ticket proof, and the reverse.
@@ -121,7 +121,16 @@ With `PQ_WEBHOOK_SIGNING=on`, a delivery gets two extra headers:
 ```text
 X-Gatehouse-Signature-PQ: ml-dsa-65=<base64url signature>
 X-Gatehouse-Key-Id: <kid>
+X-Gatehouse-Webhook-Id: <webhook id>
 ```
+
+The ML-DSA signature covers `webhook_id + "." + timestamp + "." + raw_body`. Binding the webhook id means a delivery
+captured at one receiver cannot be replayed to another receiver that checks only the PQ signature (one global key signs
+for every subscriber; review gate C1). The HMAC input is unchanged: `timestamp + "." + raw_body`, per subscriber secret.
+A receiver should also check that `X-Gatehouse-Webhook-Id` is its own subscription.
+
+Header size: if a receiver answers `431` (headers too large, e.g. a 4 KB per-header limit), the worker retries the same
+attempt once with the classical headers only, so such a receiver still gets every event (review gate A1).
 
 `X-Gatehouse-Timestamp`, `X-Gatehouse-Signature`, `X-Gatehouse-Event`, `X-Gatehouse-Delivery`, the body bytes and the retry behaviour are untouched. A new timestamp and a new signature are made on each attempt.
 
@@ -144,11 +153,13 @@ Cache-Control: public, max-age=300
 
 With `PQ_TICKET_PROOF=on`, buyer-facing ticket objects get a `proof` field. It appears in:
 
-- the order create response,
-- the pay response,
 - the order detail response, when the caller is the buyer,
 - `GET /api/me/tickets`,
 - `GET /api/tickets/:id` (holder only).
+
+Not in the order create or pay responses: those bodies are stored verbatim for idempotency replays, and 3.3 KB per ticket
+would let a single large free order inflate memory and storage (review gate A2). Proofs are cached in a 2,000-entry LRU,
+and a signing failure returns the ticket without a proof instead of failing the request (review gate C4).
 
 It never appears in attendee lists, CSV exports, check-in responses or webhook payloads.
 
@@ -237,6 +248,7 @@ function verifyHmac(secret, headers, raw) {
 import crypto from 'node:crypto';
 
 const CTX = Buffer.from('gatehouse-webhook-v1');
+const MY_WEBHOOK_ID = 'wh_...'; // the id returned when you registered this webhook
 let keys = new Map(); // kid -> KeyObject, refilled from the key endpoint
 
 async function loadKeys(base) {
@@ -251,7 +263,8 @@ function verifyPq(headers, raw) {
   const key = keys.get(headers['x-gatehouse-key-id']);
   if (!header?.startsWith('ml-dsa-65=') || !key) return false; // unknown kid: refetch keys once, then retry
   const sig = Buffer.from(header.slice('ml-dsa-65='.length), 'base64url');
-  const data = Buffer.from(headers['x-gatehouse-timestamp'] + '.' + raw);
+  if (headers['x-gatehouse-webhook-id'] !== MY_WEBHOOK_ID) return false; // the signature is bound to one subscription
+  const data = Buffer.from(headers['x-gatehouse-webhook-id'] + '.' + headers['x-gatehouse-timestamp'] + '.' + raw);
   return crypto.verify(null, data, { key, context: CTX }, sig);
 }
 ```
@@ -296,7 +309,7 @@ docker compose -f docker-compose.yml -f docker-compose.pq.yml up -d --build
 
 Key handling:
 
-- Without `GATEHOUSE_PQ_SIGNING_SEED`, the seed is generated once and kept in `app_config`. Back up the database to keep the key.
+- `GATEHOUSE_PQ_SIGNING_SEED` and `GATEHOUSE_PQ_KEM_SEED` live in the deployment's secret store, never in the repo or the database. Losing the KEM seed makes encrypted webhook secrets unreadable: with sealed rows present and no seed, boot fails on purpose (review gate C3).
 - To pin the key from the environment, set `GATEHOUSE_PQ_SIGNING_SEED` to 32 random bytes, base64url encoded (for example `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`). A seed of any other length stops boot.
 - Set secrets in the environment or a secret store. Never in the repo.
 
@@ -348,4 +361,4 @@ The T11 rows are defined in `docs/plan/step-11-post-quantum.md`. Where they live
 | T11-32 to T11-35 | `tests/pq/tls.test.ts` |
 | T11-01 | `scripts/pq-probe.mjs` |
 
-Skipped in the suite as written: T11-16 (needs an unreadable key inside the container), T11-24 (rotation), T11-32 to T11-35 (TLS and boot behaviour). Feature (d) rows (T11-37 to T11-44) belong to `tests/pq/secretbox.test.ts`, which the builder is adding.
+Skipped in the suite as written: T11-16 (needs an unreadable key inside the container), T11-24 (rotation), T11-32 to T11-35 (TLS and boot behaviour). Feature (d) is covered by the unit tests in `src/crypto/secretbox.test.ts` (round trip, marker without bytes, tamper, cross-row swap, wrong key, IV uniqueness) and by running the webhook delivery suites with encryption on; the end-to-end boot-failure rows (T11-41) were checked by hand (a wrong seed refused to boot, see the review log).

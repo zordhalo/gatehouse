@@ -112,7 +112,7 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
       });
       const r = await insertOrderLines(tx, { userId: uid, event: ev as any, lines, source: 'api', key, holdSeconds: cfg.orderHoldSeconds,
         promoId: promo?.id ?? null });
-      const text = JSON.stringify({ order: orderDto(r.order, r.items), tickets: await withProofs(r.tickets.map((t) => ticketDto(t))) });
+      const text = JSON.stringify({ order: orderDto(r.order, r.items), tickets: r.tickets.map((t) => ticketDto(t)) }); // no proofs here: this body is stored for replays (gate A2)
       // LAST statement: only successful responses are stored, so a failure never uses up its key.
       await tx`update idempotency_keys set response_status = 201, response_body = ${text}
         where user_id = ${uid} and scope = 'order' and key = ${key}`;
@@ -162,7 +162,7 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
         values (${o.org_id}, ${o.id}, 'payment', ${paid!.total_cents}, ${paid!.fees_cents}, ${paid!.tax_cents}, 'purchase')`;
       const order = orderDto(paid, items);
       await emit(tx, o.org_id, 'order.paid', { order, tickets: tickets.map((t) => ticketDto(t, false)) }, o.event_id);
-      return { ok: { order, tickets: await withProofs(tickets.map((t) => ticketDto(t))) } };
+      return { ok: { order, tickets: tickets.map((t) => ticketDto(t)) } };
     });
     if (out.e) throw out.e;
     return out.ok;

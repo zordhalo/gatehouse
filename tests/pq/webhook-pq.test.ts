@@ -25,13 +25,13 @@ const sigOf = (h: RecordedHit) => {
   assert.ok(v.startsWith('ml-dsa-65='), `bad prefix: ${v.slice(0, 20)}`);
   return Buffer.from(v.slice('ml-dsa-65='.length), 'base64url');
 };
-const signedBytes = (ts: string, raw: string) => Buffer.from(`${ts}.${raw}`);
+const signedBytes = (ts: string, raw: string, wid: string) => Buffer.from(`${wid}.${ts}.${raw}`); // gate C1: webhook id bound in
 /** Verify a delivery against the published key set, selecting the key by X-Gatehouse-Key-Id. */
 async function pqOk(h: RecordedHit, ctx = WCTX, ts = String(h.headers['x-gatehouse-timestamp']), raw = h.raw): Promise<boolean> {
   const keys = await getKeys();
   const k = keys.find((x) => x.kid === h.headers['x-gatehouse-key-id']);
   assert.ok(k, `kid ${h.headers['x-gatehouse-key-id']} not in the published set`);
-  return verifyWith(k, ctx, signedBytes(ts, raw), sigOf(h));
+  return verifyWith(k, ctx, signedBytes(ts, raw, String(h.headers['x-gatehouse-webhook-id'])), sigOf(h));
 }
 
 let rx: WebhookReceiver;
@@ -61,7 +61,7 @@ test('T11-12 receiver verifies ML-DSA over timestamp.raw_body with the published
   assert.equal(sigOf(hit).length, 3309, 'ML-DSA-65 signature is 3309 bytes');
   assert.ok(await pqOk(hit), 'verifies with context gatehouse-webhook-v1');
   const k = (await getKeys()).find((x) => x.kid === hit.headers['x-gatehouse-key-id'])!;
-  assert.ok(!verifyWith(k, Buffer.alloc(0), signedBytes(String(hit.headers['x-gatehouse-timestamp']), hit.raw), sigOf(hit)), 'empty context must not verify');
+  assert.ok(!verifyWith(k, Buffer.alloc(0), signedBytes(String(hit.headers['x-gatehouse-timestamp']), hit.raw, String(hit.headers['x-gatehouse-webhook-id'])), sigOf(hit)), 'empty context must not verify');
 });
 
 test('T11-13 a webhook signature never verifies under the ticket context', opts, async () => {
@@ -78,7 +78,7 @@ test('T11-14 tampered body or timestamp fails PQ verification', opts, async () =
   assert.ok(!(await pqOk(hit, WCTX, String(Number(ts) + 1))), 'changed timestamp');
   const flipped = Buffer.from(sigOf(hit)); flipped[100] = flipped[100]! ^ 1;
   const k = (await getKeys()).find((x) => x.kid === hit.headers['x-gatehouse-key-id'])!;
-  assert.ok(!verifyWith(k, WCTX, signedBytes(ts, hit.raw), flipped), 'flipped signature bit');
+  assert.ok(!verifyWith(k, WCTX, signedBytes(ts, hit.raw, String(hit.headers['x-gatehouse-webhook-id'])), flipped), 'flipped signature bit');
 });
 
 test('T11-15 retries: fresh timestamp and signature per attempt, same event id', opts, async () => {

@@ -770,11 +770,16 @@ test('G55 race: owner removes user from last team while lead adds them elsewhere
   const w = await world();
   const R = await w.team('R'), C = await w.team('C', R.id); const L = await w.mkStaff(), u = await w.mkStaff();
   await w.addOk(R.id, L, 'lead'); await w.addOk(R.id, u);
-  await Promise.all([w.rm(R.id, u), w.add(C.id, u, 'member', L.token)]);
+  const [rm, add] = await Promise.all([w.rm(R.id, u), w.add(C.id, u, 'member', L.token)]);
   const inR = (await listAll(`/orgs/${w.id}/teams/${R.id}/members`, w.o)).some((m) => m.user.id === u.user.id);
   const inC = (await listAll(`/orgs/${w.id}/teams/${C.id}/members`, w.o)).some((m) => m.user.id === u.user.id);
-  // lead may only add users already in its subtree; if R-removal won, the add must have been refused
-  assert.ok(!(inC && !inR), 'user joined C as a first team via a lead (bypassed owner-only first-team rule)');
+  // Both orders are valid under the org lock. Add-first: u joins C while still in R (allowed), then the owner removes R
+  // (no longer u's last team) -> inC && !inR is legitimate. Remove-first: u has no team, so the lead's add must be 403.
+  // (Corrected on pq-upgrade: the original assertion treated the legitimate add-first order as a bypass.)
+  assert.equal(rm.status, 204);
+  assert.ok(add.status === 201 || add.status === 403, `lead add ${add.status}`);
+  assert.equal(inC, add.status === 201, 'C membership matches the add outcome');
+  assert.ok(!inR, 'the owner removal always lands');
 });
 
 test('G56 team PATCH edge cases: empty body, unknown only, duplicate names, unicode/long names', async () => {

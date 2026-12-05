@@ -53,14 +53,21 @@ export async function webhookLoop({ cfg, sql, log }: BgCtx, signal: AbortSignal)
     };
     if (secret !== null && pq.webhookSigning && pq.signer) {
       try {
-        const sig = await pq.signer.sign(WEBHOOK_CTX, Buffer.from(`${ts}.${body}`)); // exactly the HMAC input, as bytes
+        // Signed: `${webhook_id}.${ts}.${body}`. The webhook id binds the signature to one subscription, so a captured
+        // delivery can't be replayed to another receiver that checks only the PQ signature (gate C1). HMAC input unchanged.
+        const sig = await pq.signer.sign(WEBHOOK_CTX, Buffer.from(`${d.webhook_id}.${ts}.${body}`));
         headers['x-gatehouse-signature-pq'] = `ml-dsa-65=${sig.toString('base64url')}`;
         headers['x-gatehouse-key-id'] = pq.signer.kid;
+        headers['x-gatehouse-webhook-id'] = d.webhook_id;
       } catch (e: any) {
         log.warn({ kid: pq.signer.kid, errCode: e?.code }, 'pq signing failed; sending HMAC only');
       }
     }
-    const status = secret === null ? null : await post(d.url, body, headers, cfg.webhookAllowedHosts, cfg.webhookTlsGroups);
+    let status = secret === null ? null : await post(d.url, body, headers, cfg.webhookAllowedHosts, cfg.webhookTlsGroups);
+    if (status === 431 && headers['x-gatehouse-signature-pq']) { // receiver can't take the 4.4 KB header: same attempt, HMAC only (gate A1)
+      const { 'x-gatehouse-signature-pq': _s, 'x-gatehouse-key-id': _k, 'x-gatehouse-webhook-id': _w, ...classic } = headers;
+      status = await post(d.url, body, classic, cfg.webhookAllowedHosts, cfg.webhookTlsGroups);
+    }
     const ok = status !== null && status >= 200 && status < 300;
     const n = d.attempts as number;
     const state = ok ? 'delivered' : n >= MAX_ATTEMPTS ? 'failed' : 'pending';

@@ -34,6 +34,9 @@ export async function initSecretbox(sql: Sql, cfg: { webhookSecretEncryption: bo
   box.encryptNew = cfg.webhookSecretEncryption;
   if (!cfg.pqKemSeed) {
     if (cfg.webhookSecretEncryption) throw new Error('WEBHOOK_SECRET_ENCRYPTION=on requires GATEHOUSE_PQ_KEM_SEED (64 bytes, base64url)');
+    // Gate C3: sealed secrets exist but no key to open them: refuse to boot rather than fail every delivery silently.
+    const [sealed] = await sql`select 1 from webhooks where secret_enc is not null limit 1`;
+    if (sealed) throw new Error('Encrypted webhook secrets exist: set GATEHOUSE_PQ_KEM_SEED to read them');
     return;
   }
   if (cfg.pqKemSeed.length !== 64) throw new Error('GATEHOUSE_PQ_KEM_SEED must be 64 bytes (base64url)');
@@ -67,7 +70,10 @@ export function seal(webhookId: string, secret: string): Buffer {
 
 /** The signing secret of a webhook row: decrypted when sealed, the plaintext column otherwise (rows from before the flag). */
 export function secretOf(w: { id: string; secret: string; secret_enc: Buffer | null }): string {
-  if (!w.secret_enc) return w.secret;
+  if (!w.secret_enc) {
+    if (w.secret === ENC_MARKER) throw Object.assign(new Error('secret unreadable'), { code: 'SECRET_UNREADABLE' }); // never sign with the marker
+    return w.secret;
+  }
   if (!box.dek) throw Object.assign(new Error('secret unreadable'), { code: 'SECRET_UNREADABLE' });
   const b = Buffer.from(w.secret_enc);
   try {

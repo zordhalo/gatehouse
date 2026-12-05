@@ -27,17 +27,29 @@ const verifyProof = (t: { id: string; event_id: string; code: string; proof: str
 };
 const proven = (t: any) => { assert.equal(typeof t.proof, 'string', `ticket ${t.id} has no proof`); assert.ok(verifyProof(t), `proof for ${t.id} does not verify`); };
 
+
+/** Buy and pay, then read the tickets from the buyer's order view: proofs live in read views, not in the stored
+ *  create/pay bodies (gate A2). Same shape as buyAndPay. */
+async function buyPayProven(f: Parameters<typeof buyAndPay>[0], qty = 1) {
+  const r = await buyAndPay(f, qty);
+  const d = await api('GET', `/orders/${r.order.id}`, { token: r.buyer.token });
+  expectStatus(d, 200);
+  return { ...r, tickets: d.body.tickets as any[] };
+}
+
 let rx: WebhookReceiver;
 before(async () => { if (!wopts.skip) rx = await startWebhookReceiver(); });
 after(async () => { if (rx) await rx.close(); });
 
-test('T11-25 proof on order create (free), pay, order detail, /me/tickets and GET /tickets/:id; verifies offline', opts, async () => {
+test('T11-25 proof on order detail, /me/tickets and GET /tickets/:id (not create/pay: gate A2); verifies offline', opts, async () => {
   const free = await orgFixture({ price_cents: 0 });
   const b1 = await register();
   const created = await buyTicket(b1.token, free.event.id, line(free.tt.id, 2));
   expectStatus(created, 201);
   assert.equal(created.body.tickets.length, 2);
-  created.body.tickets.forEach(proven);
+  // gate A2: create/pay bodies are stored for idempotency replays, so they carry no proofs; the read views do.
+  assert.ok(!created.body.tickets.some((t: any) => 'proof' in t), 'no proof in the stored create response');
+  (await listAll('/me/tickets', b1.token)).forEach(proven);
 
   const f = await orgFixture();
   const b2 = await register();
@@ -46,7 +58,7 @@ test('T11-25 proof on order create (free), pay, order detail, /me/tickets and GE
   assert.ok(!(o.body.tickets ?? []).some((t: any) => 'proof' in t), 'pending order has no tickets, so no proof');
   const paid = await payOrder(b2.token, o.body.order.id);
   expectStatus(paid, 200);
-  paid.body.tickets.forEach(proven);
+  assert.ok(!paid.body.tickets.some((t: any) => 'proof' in t), 'no proof in the pay response (gate A2)');
   const detail = await api('GET', `/orders/${o.body.order.id}`, { token: b2.token });
   expectStatus(detail, 200);
   detail.body.tickets.forEach(proven);
@@ -56,12 +68,12 @@ test('T11-25 proof on order create (free), pay, order detail, /me/tickets and GE
   const one = await api('GET', `/tickets/${paid.body.tickets[0].id}`, { token: b2.token });
   expectStatus(one, 200);
   proven(one.body.ticket);
-  assert.ok(verifyProof({ ...paid.body.tickets[0], proof: one.body.ticket.proof }), 'a proof from one response is valid for the same ticket from another');
+  assert.ok(verifyProof({ ...detail.body.tickets.find((t: any) => t.id === one.body.ticket.id), proof: one.body.ticket.proof }), 'a proof from one response is valid for the same ticket from another');
 });
 
 test('T11-26 proof never appears in attendees, CSV export or the check-in response', opts, async () => {
   const f = await orgFixture();
-  const { tickets } = await buyAndPay(f, 2);
+  const { tickets } = await buyPayProven(f, 2);
   assert.ok(tickets.every((t) => t.proof));
   const att = await api('GET', `/orgs/${f.t.org.id}/events/${f.event.id}/attendees?limit=100`, { token: f.t.owner.token });
   expectStatus(att, 200);
@@ -79,7 +91,7 @@ test('T11-26 proof never appears in any of the five webhook payload types', wopt
   const path = `/${uniq()}`;
   const f = await orgFixture();
   await addHook(f.t.owner.token, f.t.org.id, rx.url(path), ALL_EVENTS);
-  const a = await buyAndPay(f, 2); // order.paid
+  const a = await buyPayProven(f, 2); // order.paid
   expectStatus(await checkIn(f.t.owner.token, f.t.org.id, f.event.id, a.tickets[0].code), 200); // ticket.checked_in
   expectStatus(await refund(f.t.owner.token, f.t.org.id, a.order.id, [a.tickets[1].id]), 201); // order.refunded
   expectStatus(await cancelEvent(f.t.owner.token, f.t.org.id, f.event.id), 200); // event.cancelled (+ refunds)
@@ -99,7 +111,7 @@ test('T11-26 proof never appears in any of the five webhook payload types', wopt
 
 test('T11-27 tamper: another code, ticket id or event id fails verification', opts, async () => {
   const f = await orgFixture();
-  const { tickets } = await buyAndPay(f, 2);
+  const { tickets } = await buyPayProven(f, 2);
   const [a, b] = tickets;
   assert.ok(verifyProof(a));
   assert.ok(!verifyProof(a, { code: b.code }), 'other code');
@@ -112,7 +124,7 @@ test('T11-27 tamper: another code, ticket id or event id fails verification', op
 
 test('T11-28 the proof does not reveal the code and cannot be used to check in', opts, async () => {
   const f = await orgFixture();
-  const { tickets } = await buyAndPay(f, 1);
+  const { tickets } = await buyPayProven(f, 1);
   const t = tickets[0];
   const raw = Buffer.from(t.proof, 'base64url');
   assert.equal(raw.length, 3309, 'a bare ML-DSA-65 signature');
@@ -129,7 +141,7 @@ test('T11-28 the proof does not reveal the code and cannot be used to check in',
 
 test('T11-30 void and checked-in tickets still verify offline; online check-in still refuses them', opts, async () => {
   const f = await orgFixture();
-  const { order, tickets } = await buyAndPay(f, 2);
+  const { order, tickets } = await buyPayProven(f, 2);
   expectStatus(await checkIn(f.t.owner.token, f.t.org.id, f.event.id, tickets[0].code), 200);
   expectError(await checkIn(f.t.owner.token, f.t.org.id, f.event.id, tickets[0].code), 409, 'already_checked_in');
   expectStatus(await refund(f.t.owner.token, f.t.org.id, order.id, [tickets[1].id]), 201);
@@ -150,7 +162,9 @@ test('T11-31 an order of 50 tickets with proofs: 200, every proof verifies, body
   assert.equal(paid.body.tickets.length, 50);
   assert.ok(paid.text.length < 1024 * 1024, `body ${paid.text.length} bytes`);
   console.log(`T11-31 pay of 50 tickets with proofs: ${ms} ms, ${paid.text.length} bytes`);
-  paid.body.tickets.forEach(proven);
-  expectStatus(await api('GET', `/orders/${o.body.order.id}`, { token: buyer.token }), 200);
+  const d = await api('GET', `/orders/${o.body.order.id}`, { token: buyer.token }); // proofs come from the read view (gate A2)
+  expectStatus(d, 200);
+  assert.ok(d.text.length < 1024 * 1024, `detail body ${d.text.length} bytes`);
+  d.body.tickets.forEach(proven);
   assert.equal((await listAll('/me/tickets', buyer.token)).length, 50);
 });

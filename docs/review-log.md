@@ -48,3 +48,12 @@
 | B | chaos-engineer | major | parallel reads right after expiry saw holds another sweep was releasing (SKIP LOCKED) | src/orders/core.ts sweepEvent | fixed: read paths wait for the concurrent sweep to commit + tests/conc/sweep-read.test.ts |
 | B | adversary | major | transfer response leaked the new code to the previous holder | src/tickets/routes.ts | fixed (b4e29c9, D108b) |
 | B | adversary | minor | promo codes not rate limited; holder identity = unverified email | README | accepted, documented as known limitations |
+| 11 | cryptographer+spec-lawyer | major | withProofs had no try/catch: a signer error inside create/pay was a 500 (C4/M1) | src/crypto/pq.ts | fixed: proof omitted on failure; proofs moved out of create/pay |
+| 11 | cryptographer | major | PQ signature not bound to a subscription: replayable to another receiver (C1) | src/webhooks/worker.ts | fixed: signs webhook_id.ts.body + X-Gatehouse-Webhook-Id (HMAC unchanged) |
+| 11 | cryptographer+spec-lawyer | major | sealed secrets + missing key booted and failed silently; marker could be used as key (C3/M2) | src/crypto/secretbox.ts | fixed: boot refuses; marker without bytes unreadable |
+| 11 | adversary | major | proofs amplified memory/storage on large free orders (A2) | src/crypto/pq.ts, src/orders/routes.ts | fixed: no proofs in stored create/pay bodies, 2k LRU |
+| 11 | cryptographer | major | signing seed persisted in plaintext in app_config (C2) | src/crypto/pq.ts | fixed: seed from env only, boot fails without it |
+| 11 | adversary | major | 4 KB header-limit receivers got 431 forever (A1) | src/webhooks/worker.ts | fixed: 431 -> same attempt retried HMAC-only |
+| 11 | cryptographer | minor | lenient base64url seed decoding (C6) | src/config.ts | fixed: strict decode, exact length |
+| 11 | spec-lawyer | minor | doc drift, missing DECISIONS entries, matrix rows without tests | docs | fixed docs + D-Q9; untested rows listed in POST-QUANTUM.md section 9 |
+| A | grader test | minor | G55 asserted a legitimate add-first order was a bypass (flaky) | docs/reviews/addendum-01-grader.test.ts | corrected on pq-upgrade only (main unchanged after freeze) |

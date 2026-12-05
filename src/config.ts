@@ -25,6 +25,15 @@ const flag = (env: Env, name: string) => {
   throw new Error(`Invalid ${name}`);
 };
 
+/** A base64url seed of exactly `len` bytes; any other character or length fails boot (gate C6: no lenient decoding). */
+function seed(env: Env, name: string, len: number): Buffer | null {
+  const v = env[name]?.trim();
+  if (!v) return null;
+  const b = /^[A-Za-z0-9_-]+$/.test(v) ? Buffer.from(v, 'base64url') : null;
+  if (!b || b.length !== len || b.toString('base64url') !== v) throw new Error(`${name} must be ${len} bytes, base64url`);
+  return b;
+}
+
 /** Outbound TLS key-exchange groups (D-Q6): validated at boot; a hybrid-only list is refused (classical receivers would fail). */
 function tlsGroups(raw: string | undefined): string | undefined {
   const v = raw?.trim();
@@ -66,9 +75,9 @@ export function loadConfig(env: Env = process.env): Config {
     scryptLog2N: int(env, 'SCRYPT_LOG2_N', 14, 10, 17),
     pqWebhookSigning: flag(env, 'PQ_WEBHOOK_SIGNING'),
     pqTicketProof: flag(env, 'PQ_TICKET_PROOF'),
-    pqSigningSeed: env.GATEHOUSE_PQ_SIGNING_SEED ? Buffer.from(env.GATEHOUSE_PQ_SIGNING_SEED, 'base64url') : null,
+    pqSigningSeed: seed(env, 'GATEHOUSE_PQ_SIGNING_SEED', 32),
     webhookTlsGroups: tlsGroups(env.WEBHOOK_TLS_GROUPS),
     webhookSecretEncryption: flag(env, 'WEBHOOK_SECRET_ENCRYPTION'),
-    pqKemSeed: env.GATEHOUSE_PQ_KEM_SEED ? Buffer.from(env.GATEHOUSE_PQ_KEM_SEED, 'base64url') : null,
+    pqKemSeed: seed(env, 'GATEHOUSE_PQ_KEM_SEED', 64),
   };
 }
