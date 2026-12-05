@@ -174,3 +174,42 @@ The tests run transfers at the same moment as check-ins, refunds and other trans
 | --- | --- |
 | 400 | `invalid_promo_code` |
 | 409 | `promo_code_taken`, `promo_code_exhausted`, `promo_code_already_used`, `max_redemptions_below_used`, `seat_unavailable`, `transfer_closed`, `transfer_limit_reached` |
+
+---
+
+# Analysis (builder, 14:05 ET)
+
+## What we have today (commit c378bdb, Addendum A merged)
+- Orders price tickets at `price_cents` only; `total_cents = Σ qty × price`; "free" = total 0; tickets store `price_cents`.
+- Refunds return `price_cents` per ticket; event cancel returns the same; ledger summary `{gross, refunded, net}`; invariants I4/I7/I8 assume price-only money.
+- Inventory = `sold`/`held` counters per ticket type (D58); no seats; promote() gives 1 unit to the head of line.
+- Tickets: `code` rotates never; holder = `holder_email` (set at issue); `/me/tickets` matches it; buyer sees codes of all their order's tickets.
+- Idempotency hash = event + merged lines (D59). Webhook types: 5 (CHECK-free text[], route enum in `src/webhooks/routes.ts`).
+- Team rules (Addendum A) enforced through `orgEvent()` — every new organizer route under an event gets them for free if it uses it.
+
+## Gap table
+| # | Addendum B rule | Kind | Touches | Flags |
+|---|---|---|---|---|
+| 1 | Promo code CRUD (POST/GET/PATCH, no delete), team rules | NEW route | new `src/promo/`, migration | [S] |
+| 2 | `promo_code` on order create; invalid/exhausted/already-used; per-user once; release on expire/cancel (not refund); part of idempotency body | CHANGED rule | `orders/routes.ts` create, `core.ts` release paths (`releaseOrderLocked`, `expireDue`), event cancel | [C][S] |
+| 3 | `fee_cents` on ticket types, `tax_rate_bps` on events (create/PATCH/public DTO) | NEW field | events routes + DTO, migration | |
+| 4 | Per-ticket `price_paid_cents`, `fee_cents`, `tax_cents` frozen at order creation; order `subtotal/discount/fees/tax/total` | CHANGED rule | `insertOrderLines`, `orderDto`, `ticketDto`, `issueTickets`, order_items | [C] |
+| 5 | Free = total 0 (a fee makes a 0-price ticket non-free) | CHANGED rule | `insertOrderLines` free path, waitlist free promotion | |
+| 6 | Refund returns price_paid + tax (no fee); cancel returns all incl. fee; `refunded_cents` per void ticket; refund amount = Σ | CHANGED rule | `refunds/routes.ts`, `events/cancel.ts`, migration | [C] |
+| 7 | Ledger payment = total; summary + `fees_cents`, `tax_cents`; new gross/refunded definitions | CHANGED rule | ledger route (owner + lead variants), invariants | [C] |
+| 8 | Seated ticket types (`seats` list, `seated`, labels), seat map route | NEW field + route | events routes, new seats table, public route | |
+| 9 | Order lines with `seats`; 409 `seat_unavailable`; never double-held; no 500/timeout under overlap; max_per_order counts seats; hash ignores seat order | CHANGED rule | `parseItems`, create, `insertOrderLines`, pay (`issueTickets` seat per ticket) | [C] |
+| 10 | Seat release on expiry/cancel/refund; waitlist takes a freed seat | CHANGED rule | `releaseOrderLocked`, `expireDue`, refund, `promote()` | [C] |
+| 11 | CSV import rejects seated rows; check-in/attendees/export show `seat` (export column after `ticket_type`) | CHANGED rule | `attendees/routes.ts` | |
+| 12 | Transfers: POST transfer + GET ticket (holder only, else 404), rules, limit 3, new code, `ticket.transferred` webhook | NEW route + webhook | new `src/tickets/` route, migration, webhooks enum | [C][S] |
+| 13 | Code visibility: buyer sees no code for transferred-away tickets; `/me/tickets` follows holder | CHANGED rule | `ticketDto` call sites in orders routes | [S] |
+| 14 | Races: transfer vs check-in / refund / transfer — exactly one wins | NEW rule | tickets row lock + guarded updates | [C] |
+| 15 | 8 new error codes | NEW error code | `src/errors.ts` | |
+
+## First read of the risk
+- **The money path is the single biggest risk**: items 4-7 rewrite how every order, refund, cancel and ledger amount is computed, and the hidden tests will check exact cents (tax rounding half-up per ticket). It also changes existing tests' expectations only where fee/tax/promo are non-zero (defaults 0 keep today's numbers), so the regression suite is a strong safety net.
+- **`src/orders/core.ts` is touched by 3 features** (pricing, promo release, seats claim/release/promote): one owner for that file, features land in sequence on it.
+- **Seats** are a second inventory dimension: keep `sold`/`held` counters as the source of truth for counts (quantity = seat count) and add seat rows locked after the ticket type row, so the existing lock order and invariants still hold.
+- **Transfers** are nearly independent (new route, tickets row lock), the safest to parallelise.
+
+Research notes: `docs/research/addendum-02/` (pricing + ledger, promo codes, seats, transfers, spec lawyer + test matrix). Plan: `docs/plan/step-B1-promo-fees-seats-transfers.md`.
