@@ -1,0 +1,29 @@
+To: pierresarrailh@gmail.com
+Subject: Gatehouse submission - Lucas Krawczak
+
+Hi Pierre,
+
+Here is my Antler x Medina Harness Hackathon submission.
+
+Repo (public): https://github.com/zordhalo/gatehouse
+
+Run it from the repo root:
+  docker compose up --build
+  curl localhost:8080/api/health
+
+What is in it:
+- The full spec: auth, orgs and members, events with time zones, ticket types, idempotent orders, payment, hold expiry,
+  refunds with an append-only ledger, event cancellation, waitlist, check-in, CSV import and export, cover images,
+  and signed webhooks with retries and an SSRF guard.
+- Addendum A (Teams): nested teams, team-scoped event access, and lead rights for refunds, the ledger and webhooks.
+- Tests: about 700 black-box, concurrency and unit tests, plus slow suites on a test stack. How to run them is in the README.
+- Performance: p95 under 105 ms on every measured route at 50 connections on the spec's dataset (table in the README).
+
+Docs:
+- README.md: architecture, tests, performance, security notes, known limitations
+- HARNESS.md: how the build was harnessed (plans, tests first, review agents per step)
+- DECISIONS.md: every spec ambiguity and how I resolved it
+- docs/chat-logs/: the Claude Code chat logs
+
+Thanks,
+Lucas Krawczak
