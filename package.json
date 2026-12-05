@@ -14,7 +14,11 @@
     "check": "npm run typecheck && npm test",
     "stack:up": "docker compose up -d --build",
     "stack:test": "docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build",
-    "stack:reset": "docker compose down -v && docker compose up -d --build"
+    "stack:reset": "docker compose down -v && docker compose up -d --build",
+    "seed": "node scripts/seed.ts",
+    "load": "node scripts/load.ts",
+    "storm": "node scripts/storm.ts",
+    "invariants": "docker compose exec -T db psql -U gatehouse -d gatehouse -At -f - < scripts/check-invariants.sql"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

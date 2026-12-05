@@ -7,7 +7,8 @@ export interface BgCtx { cfg: Config; sql: Sql; log: FastifyBaseLogger }
 type Loop = (ctx: BgCtx, signal: AbortSignal) => Promise<void>;
 import { pruneLoop } from './prune.ts';
 import { sweepLoop } from './sweeper.ts';
-export const loops: Loop[] = [pruneLoop, sweepLoop];
+import { webhookLoop } from '../webhooks/worker.ts';
+export const loops: Loop[] = [pruneLoop, sweepLoop, webhookLoop];
 
 export function startBackground(ctx: BgCtx): () => Promise<void> {
   const ac = new AbortController();

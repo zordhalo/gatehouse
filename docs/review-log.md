@@ -29,7 +29,7 @@
 | 4 | spec-lawyer | major | event detail `remaining` counted overdue unswept holds | src/events/routes.ts | fixed: sweepEvent on detail reads (D76) |
 | 4 | spec-lawyer | major | quantity > 1000 gave validation_error, spec says max_per_order_exceeded | src/orders/routes.ts | fixed (D76) |
 | 4 | load-breaker | major | sweepEvent expired holds serially (2.9 s at 1,500 overdue) | src/orders/core.ts | fixed: batches of 500 in one txn |
-| 4 | chaos-engineer | minor | paid_at can land up to 7 ms after expires_at | src/orders/routes.ts | open: step 10 (use one clock_timestamp) |
+| 4 | chaos-engineer | minor | paid_at can land up to 7 ms after expires_at | src/orders/routes.ts | fixed: one clock read guards the paying UPDATE |
 | 4 | spec-lawyer | minor | GET order decides lazy expiry with the JS clock | src/orders/routes.ts | open: step 10 |
 | 4 | all | note | 33 grader tests green; no oversell/double charge/ledger drift; worst p95 148 ms | docs/reviews/step-04-*.md | n/a |
 | 7 | builder | note | import trims cell whitespace; newline in a name is rejected (control char) | src/attendees/routes.ts | decided (D73) |

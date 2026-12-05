@@ -104,13 +104,16 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
       if (cur!.status !== 'pending') return { e: badState() };
       if (cur!.overdue) { await releaseOrderLocked(tx, cur!, 'expired'); return { e: badState() }; } // return so the expiry commits
       if (card === CARD_DECLINED) return { e: err(402, 'payment_declined', 'Card was declined') };
+      // The expiry guard and paid_at come from ONE clock read: paid_at can never land after expires_at.
+      const [paid] = await tx`with now as (select clock_timestamp() as t)
+        update orders set status = 'paid', paid_at = now.t, card_last4 = ${card.slice(-4)}, updated_at = now.t
+        from now where id = ${o.id} and status = 'pending' and expires_at > now.t returning orders.*`;
+      if (!paid) { await releaseOrderLocked(tx, cur!, 'expired'); return { e: badState() }; }
       const items = await itemsOf(tx, o.id);
       const ids = items.map((i) => i.ticket_type_id), ns = items.map((i) => i.quantity);
       await lockTypes(tx, ids);
       await tx`update ticket_types t set held = t.held - v.n, sold = t.sold + v.n
         from unnest(${ids}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
-      const [paid] = await tx`update orders set status = 'paid', paid_at = clock_timestamp(), card_last4 = ${card.slice(-4)},
-        updated_at = clock_timestamp() where id = ${o.id} and status = 'pending' returning *`;
       const tickets = await issueTickets(tx, o.id);
       await tx`insert into ledger (org_id, order_id, type, amount_cents, reason) values (${o.org_id}, ${o.id}, 'payment', ${paid!.total_cents}, 'purchase')`;
       const order = orderDto(paid, items);

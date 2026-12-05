@@ -4,3 +4,4 @@ node_modules/
 *.log
 tests/load/seed.json
 .DS_Store
+scripts/.seed.json
