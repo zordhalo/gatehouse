@@ -24,7 +24,7 @@ export const itemsOf = (q: Sql | Tx, orderId: string) =>
 export const ticketsOf = (q: Sql | Tx, orderId: string) => q`select * from tickets where order_id = ${orderId} order by seq`;
 
 /** Items for many orders in one query (no N+1). */
-export async function itemsFor(q: Sql, orderIds: string[]) {
+export async function itemsFor(q: Sql | Tx, orderIds: string[]) {
   const by = new Map<string, any[]>();
   if (!orderIds.length) return by;
   const rows = await q`select order_id, ticket_type_id, quantity, unit_price_cents from order_items
@@ -42,6 +42,17 @@ export async function emit(tx: Tx, orgId: string, type: string, data: unknown) {
   await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events)),
     ev as (insert into webhook_events (org_id, type, data)
            select ${orgId}, ${type}, ${tx.json(data as any)} where exists (select 1 from subs) returning id)
+    insert into webhook_deliveries (event_id, webhook_id) select ev.id, subs.id from ev, subs`;
+}
+
+/** Many events of one type in two statements (event cancel can refund thousands of orders). */
+export async function emitMany(tx: Tx, orgId: string, type: string, datas: unknown[]) {
+  if (!datas.length) return;
+  const docs = datas.map((d) => JSON.stringify(d));
+  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events)),
+    ev as (insert into webhook_events (org_id, type, data)
+           select ${orgId}, ${type}, u.d::jsonb from unnest(${docs}::text[]) with ordinality as u(d, n)
+            where exists (select 1 from subs) order by u.n returning id)
     insert into webhook_deliveries (event_id, webhook_id) select ev.id, subs.id from ev, subs`;
 }
 

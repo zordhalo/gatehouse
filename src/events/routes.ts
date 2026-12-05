@@ -3,13 +3,14 @@
 // Lock order (shared with orders): events -> ticket types (id asc).
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppCtx } from '../app.ts';
-import type { Tx } from '../db.ts';
+import { tx as withTx, type Tx } from '../db.ts';
 import { err, notFound, validation } from '../errors.ts';
 import { requireOwner } from '../http/access.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject, instant, int, str } from '../http/validate.ts';
 import { ID_RE } from '../lib/ids.ts';
 import { localToUtc, validTimeZone } from '../lib/time.ts';
+import { promote } from '../orders/core.ts';
 import { cancelEvent } from './cancel.ts';
 import { eventDto, ticketTypeDto } from './dto.ts';
 
@@ -26,7 +27,9 @@ const conv = (local: string, tz: string) => {
   return r.utcMs;
 };
 const lockEvent = async (tx: Tx, id: string, mode: 'update' | 'share') =>
-  (mode === 'update' ? await tx`select * from events where id = ${id} for update` : await tx`select * from events where id = ${id} for share`)[0]!;
+  // 'update' is FOR NO KEY UPDATE: it still excludes order creators (FOR SHARE) but not the FK KEY SHARE that
+  // a pay/promote takes when it inserts tickets or orders, which would otherwise deadlock with event cancel.
+  (mode === 'update' ? await tx`select * from events where id = ${id} for no key update` : await tx`select * from events where id = ${id} for share`)[0]!;
 const ticketTypes = (q: any, eventId: string) => q`select * from ticket_types where event_id = ${eventId} order by seq`;
 
 export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
@@ -89,6 +92,10 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
       if (ev.status === 'cancelled') throw cancelled(); // after every 400
       if (!Object.keys(changes).length) return ev;
       const [r] = await tx`update events set ${tx(changes)}, updated_at = clock_timestamp() where id = ${id} returning *`;
+      // A later start can reopen sales: serve waiting buyers (types locked in id order, the global order).
+      const waiting = await tx`select id from ticket_types where event_id = ${id}
+        and exists (select 1 from waitlist_entries w where w.ticket_type_id = ticket_types.id) order by id for update`;
+      for (const w of waiting) await promote(tx, w.id);
       return r!;
     });
     return { event: eventDto(row) };
@@ -111,7 +118,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
   app.post('/api/orgs/:orgId/events/:eventId/cancel', member, async (req) => {
     const { id } = await loadEvent(req);
     requireOwner(req);
-    const row = await sql.begin(async (tx) => {
+    const row = await withTx(sql, async (tx) => {
       const ev = await lockEvent(tx, id, 'update');
       if (ev.status === 'cancelled') throw cancelled();
       return cancelEvent(tx, ev);
@@ -165,8 +172,8 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
       const qty = f.quantity ?? t!.quantity;
       const [r] = await tx`update ticket_types set ${tx(changes)} where id = ${ttId} and sold + held <= ${qty} returning *`;
       if (!r) throw err(409, 'quantity_below_sold', 'Quantity is below tickets sold or held');
-      // step 06: promote the waitlist here when quantity grew
-      return r;
+      await promote(tx, ttId); // more quantity or a reopened window serves the waitlist first (no-op if none)
+      return (await tx`select * from ticket_types where id = ${ttId}`)[0]!;
     });
     return { ticket_type: ticketTypeDto(row) };
   });

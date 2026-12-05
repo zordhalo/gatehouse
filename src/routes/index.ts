@@ -4,6 +4,7 @@ import { authRoutes } from '../auth/routes.ts';
 import { eventRoutes } from '../events/routes.ts';
 import { orderRoutes } from '../orders/routes.ts';
 import { orgRoutes } from '../orgs/routes.ts';
+import { refundRoutes } from '../refunds/routes.ts';
 import { healthRoutes } from './health.ts';
 
 export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
@@ -12,4 +13,5 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
   orgRoutes(app, ctx);
   eventRoutes(app, ctx);
   orderRoutes(app, ctx);
+  refundRoutes(app, ctx);
 }

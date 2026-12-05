@@ -36,3 +36,36 @@ where (o.paid_at is null and coalesce(k.n, 0) <> 0) or (o.paid_at is not null an
 -- I6 the sweeper keeps up: nothing pending more than 5 s past its hold.
 select 'I6 stale hold' as inv, id, expires_at from orders
 where status = 'pending' and expires_at < clock_timestamp() - interval '5 seconds';
+
+-- I7 refunded_cents per org equals the price of every voided ticket of a paid, priced order.
+select 'I7 refunded vs void' as inv, coalesce(l.org_id, t.org_id), coalesce(l.r, 0) as ledger_refunds, coalesce(t.r, 0) as void_ticket_cents
+from (select org_id, sum(amount_cents) r from ledger where type = 'refund' group by 1) l
+full join (select o.org_id, sum(t.price_cents) r from tickets t join orders o on o.id = t.order_id
+           where t.status = 'void' and o.paid_at is not null and o.total_cents > 0 group by 1) t on t.org_id = l.org_id
+where coalesce(l.r, 0) <> coalesce(t.r, 0);
+
+-- I8 every refund of a priced order has exactly its ledger entry; refunds never exceed the payment.
+select 'I8 refund ledger' as inv, r.id, r.amount_cents from refunds r join orders o on o.id = r.order_id
+where o.total_cents > 0 and (select count(*) from ledger l where l.refund_id = r.id and l.amount_cents = r.amount_cents) <> 1;
+select 'I8 over-refunded' as inv, order_id, sum(amount_cents) filter (where type = 'refund') as refunded
+from ledger group by order_id
+having coalesce(sum(amount_cents) filter (where type = 'refund'), 0) > coalesce(sum(amount_cents) filter (where type = 'payment'), 0);
+
+-- I9 order status agrees with its tickets.
+select 'I9 status vs tickets' as inv, o.id, o.status, c.v as void, c.n as live
+from orders o cross join lateral (select count(*) filter (where status = 'void') v, count(*) filter (where status <> 'void') n
+                                  from tickets where order_id = o.id) c
+where (o.status = 'refunded' and (c.n > 0 or c.v = 0))
+   or (o.status = 'partially_refunded' and (c.n = 0 or c.v = 0))
+   or (o.status = 'paid' and c.v > 0);
+
+-- I10 a cancelled event has no live state left.
+select 'I10 cancelled event live' as inv, e.id from events e
+where e.status = 'cancelled' and (
+      exists (select 1 from tickets t where t.event_id = e.id and t.status <> 'void')
+   or exists (select 1 from orders o where o.event_id = e.id and o.status = 'pending')
+   or exists (select 1 from ticket_types tt where tt.event_id = e.id and (tt.sold <> 0 or tt.held <> 0))
+   or exists (select 1 from waitlist_entries w join ticket_types tt on tt.id = w.ticket_type_id where tt.event_id = e.id));
+
+-- I11 a ticket voided by a refund points at its refund.
+select 'I11 refund void without refund' as inv, id from tickets where void_reason = 'refund' and refund_id is null;

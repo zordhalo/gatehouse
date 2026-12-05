@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -248,4 +249,44 @@ export function verifySignature(secret: string, headers: Record<string, any>, ra
   const expected = Buffer.from(createHmac('sha256', secret).update(`${ts}.${raw}`).digest('hex'));
   const got = Buffer.from(sig.slice(7));
   return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+/** Owner refunds specific tickets of an order. Idempotency key defaults to a fresh one. */
+export const refund = (token: string | undefined, orgId: string, orderId: string, ticketIds: unknown, key: string = `rk-${uniq()}`) =>
+  api('POST', `/orgs/${orgId}/orders/${orderId}/refunds`, { token, idem: key, body: { ticket_ids: ticketIds } });
+
+/** GET the org ledger; `query` is the raw query string without the leading "?". */
+export const ledger = (token: string | undefined, orgId: string, query = '') =>
+  api('GET', `/orgs/${orgId}/ledger${query ? `?${query}` : ''}`, { token });
+
+export const cancelEvent = (token: string | undefined, orgId: string, eventId: string) =>
+  api('POST', `/orgs/${orgId}/events/${eventId}/cancel`, { token });
+
+/** Buy and pay (free orders arrive already paid). Returns the paid {order, tickets}. */
+export async function paidOrder(token: string, eventId: string, items: { ticket_type_id: string; quantity: number }[]) {
+  const r = await buyTicket(token, eventId, items);
+  expectStatus(r, 201);
+  if (r.body.order.status === 'paid') return r.body as { order: any; tickets: any[] };
+  const p = await payOrder(token, r.body.order.id);
+  expectStatus(p, 200);
+  return p.body as { order: any; tickets: any[] };
+}
+
+/**
+ * Run scripts/check-invariants.sql and return only the violation lines that mention one of this org's ids,
+ * so parallel tests and legacy fixtures elsewhere in the database cannot fail this one.
+ */
+export function orgInvariants(orgId: string): string[] {
+  const ids = new Set(psql(`
+    select id from events where org_id='${orgId}'
+    union all select tt.id from ticket_types tt join events e on e.id = tt.event_id where e.org_id='${orgId}'
+    union all select id from orders where org_id='${orgId}'
+    union all select id from refunds where org_id='${orgId}'
+    union all select id from ledger where org_id='${orgId}'
+    union all select k.id from tickets k join events e on e.id = k.event_id where e.org_id='${orgId}'`).split('\n').filter(Boolean));
+  const out = execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'gatehouse', '-d', 'gatehouse', '-At', '-f', '-'], {
+    encoding: 'utf8',
+    input: readFileSync('scripts/check-invariants.sql', 'utf8'),
+  });
+  return out.split('\n').filter((l) => l.trim() && l.split('|').some((f) => ids.has(f)));
 }
