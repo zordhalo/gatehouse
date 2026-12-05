@@ -69,3 +69,16 @@ where e.status = 'cancelled' and (
 
 -- I11 a ticket voided by a refund points at its refund.
 select 'I11 refund void without refund' as inv, id from tickets where void_reason = 'refund' and refund_id is null;
+
+-- I12 nobody waits while stock sits on public sale (open window, published, not started).
+select 'I12 waitlist with stock' as inv, tt.id, tt.quantity - tt.sold - tt.held as remaining
+from ticket_types tt join events e on e.id = tt.event_id
+where exists (select 1 from waitlist_entries w where w.ticket_type_id = tt.id)
+  and tt.quantity - tt.sold - tt.held > 0 and e.status = 'published' and clock_timestamp() < e.starts_at
+  and (tt.sales_start is null or clock_timestamp() >= tt.sales_start) and (tt.sales_end is null or clock_timestamp() < tt.sales_end);
+
+-- I13 waitlist rows only on published events; promoted orders are exactly one ticket.
+select 'I13 waitlist on closed event' as inv, w.id, e.status from waitlist_entries w
+join ticket_types tt on tt.id = w.ticket_type_id join events e on e.id = tt.event_id where e.status <> 'published';
+select 'I13 promoted order not single' as inv, o.id from orders o
+where o.source = 'waitlist' and coalesce((select sum(quantity) from order_items where order_id = o.id), 0) <> 1;

@@ -112,8 +112,32 @@ export async function releaseOrderLocked(tx: Tx, o: any, status: 'expired' | 'ca
   return { order: row!, items };
 }
 
-/** Step 06 replaces this body. Precondition: caller holds the ticket_types row lock for ttId. */
-export async function promote(_tx: Tx, _ttId: string): Promise<void> {}
+/** Hold length for promoted orders; set once at boot from config (promote runs deep inside release paths). */
+export const holds = { seconds: 600 };
+
+/**
+ * The only consumer of waitlist rows. Precondition: the caller holds the ticket_types row lock for ttId
+ * (every release path does), which also excludes join/leave, so the head-of-line delete can't race.
+ * Each free unit goes to the next person in line as a 1-ticket order; units go public only when the line is empty.
+ * A promoted order that later expires or is cancelled releases through releaseOrderLocked -> promote again.
+ */
+export async function promote(tx: Tx, ttId: string): Promise<void> {
+  const [ev] = await tx`select e.id, e.org_id, e.status, clock_timestamp() >= e.starts_at as started
+    from events e join ticket_types t on t.event_id = e.id where t.id = ${ttId}`;
+  if (!ev || ev.status !== 'published' || ev.started) return; // no promotions after start or cancel
+  for (;;) {
+    const [tt] = await tx`select price_cents, quantity - sold - held as rem,
+        (sales_start is null or clock_timestamp() >= sales_start) and (sales_end is null or clock_timestamp() < sales_end) as open
+      from ticket_types where id = ${ttId}`;
+    if (!tt || tt.rem <= 0 || !tt.open) return;
+    const [w] = await tx`delete from waitlist_entries
+      where id = (select id from waitlist_entries where ticket_type_id = ${ttId} order by seq limit 1) returning user_id`;
+    if (!w) return; // nobody waiting: the unit is back on public sale
+    const r = await insertOrderLines(tx, { userId: w.user_id, event: ev as any, lines: [{ tt: ttId, n: 1, price: Number(tt.price_cents) }],
+      source: 'waitlist', key: null, holdSeconds: holds.seconds });
+    await emit(tx, ev.org_id, 'waitlist.promoted', { order: orderDto(r.order, r.items), ticket_type_id: ttId });
+  }
+}
 
 /** Expire one overdue pending order. wait=false (sweeper) skips rows another txn holds. */
 export async function expireOrder(sql: Sql, id: string, wait: boolean) {

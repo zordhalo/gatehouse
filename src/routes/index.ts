@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { authRoutes } from '../auth/routes.ts';
 import { eventRoutes } from '../events/routes.ts';
+import { holds } from '../orders/core.ts';
 import { orderRoutes } from '../orders/routes.ts';
 import { orgRoutes } from '../orgs/routes.ts';
 import { refundRoutes } from '../refunds/routes.ts';
+import { waitlistRoutes } from '../waitlist/routes.ts';
 import { healthRoutes } from './health.ts';
 
 export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
@@ -14,4 +16,6 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
   eventRoutes(app, ctx);
   orderRoutes(app, ctx);
   refundRoutes(app, ctx);
+  waitlistRoutes(app, ctx);
+  holds.seconds = ctx.cfg.orderHoldSeconds;
 }
