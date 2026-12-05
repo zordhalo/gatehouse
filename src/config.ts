@@ -14,6 +14,8 @@ export interface Config {
   pqTicketProof: boolean;
   pqSigningSeed: Buffer | null;
   webhookTlsGroups: string | undefined;
+  webhookSecretEncryption: boolean;
+  pqKemSeed: Buffer | null;
 }
 
 const flag = (env: Env, name: string) => {
@@ -66,5 +68,7 @@ export function loadConfig(env: Env = process.env): Config {
     pqTicketProof: flag(env, 'PQ_TICKET_PROOF'),
     pqSigningSeed: env.GATEHOUSE_PQ_SIGNING_SEED ? Buffer.from(env.GATEHOUSE_PQ_SIGNING_SEED, 'base64url') : null,
     webhookTlsGroups: tlsGroups(env.WEBHOOK_TLS_GROUPS),
+    webhookSecretEncryption: flag(env, 'WEBHOOK_SECRET_ENCRYPTION'),
+    pqKemSeed: env.GATEHOUSE_PQ_KEM_SEED ? Buffer.from(env.GATEHOUSE_PQ_KEM_SEED, 'base64url') : null,
   };
 }

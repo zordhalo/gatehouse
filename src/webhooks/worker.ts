@@ -7,6 +7,7 @@ import https from 'node:https';
 import { isIP } from 'node:net';
 import type { BgCtx } from '../services/background.ts';
 import { pq, WEBHOOK_CTX } from '../crypto/pq.ts';
+import { secretOf } from '../crypto/secretbox.ts';
 import { bareHost, guardedLookup, hostAllowed, isBlockedIp } from './ssrf.ts';
 
 const MAX_ATTEMPTS = 5;
@@ -43,10 +44,14 @@ export async function webhookLoop({ cfg, sql, log }: BgCtx, signal: AbortSignal)
   async function deliver(d: any) {
     const body = JSON.stringify({ id: d.event_id, type: d.type, created_at: new Date(d.event_created_at).toISOString(), data: d.data });
     const ts = String(Math.floor(Date.now() / 1000));
-    const headers: Record<string, string> = {
-      'x-gatehouse-timestamp': ts, 'x-gatehouse-signature': sign(d.secret, ts, body), 'x-gatehouse-event': d.type, 'x-gatehouse-delivery': d.id,
+    let secret: string | null = null;
+    try { secret = secretOf({ id: d.webhook_id, secret: d.secret, secret_enc: d.secret_enc }); } catch (e: any) {
+      log.warn({ webhookId: d.webhook_id, errCode: e?.code }, 'webhook secret unreadable; attempt fails, nothing sent');
+    }
+    const headers: Record<string, string> = secret === null ? {} : {
+      'x-gatehouse-timestamp': ts, 'x-gatehouse-signature': sign(secret, ts, body), 'x-gatehouse-event': d.type, 'x-gatehouse-delivery': d.id,
     };
-    if (pq.webhookSigning && pq.signer) {
+    if (secret !== null && pq.webhookSigning && pq.signer) {
       try {
         const sig = await pq.signer.sign(WEBHOOK_CTX, Buffer.from(`${ts}.${body}`)); // exactly the HMAC input, as bytes
         headers['x-gatehouse-signature-pq'] = `ml-dsa-65=${sig.toString('base64url')}`;
@@ -55,7 +60,7 @@ export async function webhookLoop({ cfg, sql, log }: BgCtx, signal: AbortSignal)
         log.warn({ kid: pq.signer.kid, errCode: e?.code }, 'pq signing failed; sending HMAC only');
       }
     }
-    const status = await post(d.url, body, headers, cfg.webhookAllowedHosts, cfg.webhookTlsGroups);
+    const status = secret === null ? null : await post(d.url, body, headers, cfg.webhookAllowedHosts, cfg.webhookTlsGroups);
     const ok = status !== null && status >= 200 && status < 300;
     const n = d.attempts as number;
     const state = ok ? 'delivered' : n >= MAX_ATTEMPTS ? 'failed' : 'pending';
@@ -85,7 +90,7 @@ export async function webhookLoop({ cfg, sql, log }: BgCtx, signal: AbortSignal)
                   locked_until = clock_timestamp() + ${LEASE}::interval,
                   next_attempt_at = clock_timestamp() + ${LEASE}::interval
               from due where d.id = due.id returning d.id, d.event_id, d.webhook_id, d.attempts)
-          select upd.*, w.url, w.secret, e.type, e.data, e.created_at as event_created_at
+          select upd.*, w.url, w.secret, w.secret_enc, e.type, e.data, e.created_at as event_created_at
           from upd join webhooks w on w.id = upd.webhook_id join webhook_events e on e.id = upd.event_id`;
         // Parallel across webhooks, in emit order within one webhook (refunds before event.cancelled).
         const byHook = new Map<string, any[]>();

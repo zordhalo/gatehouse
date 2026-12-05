@@ -7,8 +7,9 @@ import { notFound, validation } from '../errors.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject } from '../http/validate.ts';
 import { toIso } from '../lib/dto.ts';
-import { ID_RE } from '../lib/ids.ts';
+import { ID_RE, newId } from '../lib/ids.ts';
 import { checkWebhookUrl } from './ssrf.ts';
+import { box, ENC_MARKER, seal } from '../crypto/secretbox.ts';
 
 export const EVENT_TYPES = ['order.paid', 'order.refunded', 'ticket.checked_in', 'waitlist.promoted', 'event.cancelled', 'ticket.transferred'];
 
@@ -31,8 +32,11 @@ export function webhookRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: App
     const why = await checkWebhookUrl(b.url, cfg.webhookAllowedHosts);
     if (why) throw validation('url must be a public http or https URL');
     const secret = `whsec_${randomBytes(32).toString('base64url')}`;
-    const [w] = await sql`insert into webhooks (org_id, url, events, secret, created_by, lead_scoped)
-      values (${req.org!.id}, ${b.url as string}, ${[...new Set(events as string[])]}::text[], ${secret}, ${req.user!.id}, ${!req.scope!.owner})
+    const id = newId('wh');
+    const enc = box.encryptNew ? seal(id, secret) : null; // step 11 (d): the column then holds only the marker
+    const [w] = await sql`insert into webhooks (id, org_id, url, events, secret, secret_enc, secret_key_version, created_by, lead_scoped)
+      values (${id}, ${req.org!.id}, ${b.url as string}, ${[...new Set(events as string[])]}::text[], ${enc ? ENC_MARKER : secret}, ${enc},
+              ${enc ? 1 : null}, ${req.user!.id}, ${!req.scope!.owner})
       returning *`;
     return reply.code(201).send({ webhook: webhookDto(w), secret });
   });

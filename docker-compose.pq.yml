@@ -6,3 +6,7 @@ services:
     environment:
       PQ_WEBHOOK_SIGNING: "on"
       PQ_TICKET_PROOF: "on"
+      # (d) webhook secrets encrypted at rest. The 64-byte ML-KEM-768 seed comes from the host environment only
+      # (compose refuses to start without it); never commit it. Generate: node -e "console.log(require('crypto').randomBytes(64).toString('base64url'))"
+      WEBHOOK_SECRET_ENCRYPTION: "on"
+      GATEHOUSE_PQ_KEM_SEED: ${GATEHOUSE_PQ_KEM_SEED:?set GATEHOUSE_PQ_KEM_SEED (64 bytes, base64url) to enable secret encryption}
