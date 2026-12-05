@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx, type Tx } from '../db.ts';
 import { err, forbidden, notFound, validation } from '../errors.ts';
-import { leadsEvent, visibleSql } from '../teams/scope.ts';
+import { canSeeEvent, leadsEvent, visibleSql } from '../teams/scope.ts';
 import { requireOwner } from '../http/access.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject, instant, int, str } from '../http/validate.ts';
@@ -88,6 +88,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     const row = await sql.begin(async (tx) => {
       const ev = await lockEvent(tx, id, 'update');
       const changes: Record<string, unknown> = {};
+      if (!canSeeEvent(req.scope!, ev.team_id)) throw notFound(); // moved out of sight since the pre-check (rule 8)
       if (moving && !mayMove(ev.team_id)) throw forbidden(); // the team changed since the pre-check
       if (moving && ev.team_id !== newTeam) changes.team_id = newTeam;
       if (t !== undefined) changes.title = t;

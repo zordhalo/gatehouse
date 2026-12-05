@@ -52,6 +52,7 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
       }
       // Lock order: idempotency row -> event (share) -> order. Re-check the lead right against the locked team.
       const [ev] = await tx`select e.team_id from events e join orders o on o.event_id = e.id where o.id = ${orderId} for share of e`;
+      if (!canSeeEvent(req.scope!, ev!.team_id)) throw notFound(); // moved out of sight meanwhile: rule 8, same as up front
       if (!leadsEvent(req.scope!, ev!.team_id)) throw forbidden();
       const [o] = await tx`select * from orders where id = ${orderId} for update`;
       const items = await itemsOf(tx, orderId);

@@ -2,7 +2,7 @@
 // exactly like an event of another org, before any 403. Every event-scoped org route calls this.
 import type { FastifyRequest } from 'fastify';
 import type { Sql } from '../db.ts';
-import { notFound } from '../errors.ts';
+import { notFound, validation } from '../errors.ts';
 import { ID_RE } from '../lib/ids.ts';
 import { canSeeEvent } from '../teams/scope.ts';
 
@@ -15,7 +15,8 @@ export async function orgEvent(sql: Sql, req: FastifyRequest) {
 
 /** A team of the caller's org (for `team_id` on events), else 404. Returns the team row (id, path). */
 export async function orgTeam(sql: Sql, orgId: string, teamId: unknown) {
-  const [t] = typeof teamId === 'string' && ID_RE.test(teamId)
+  if (typeof teamId !== 'string' || teamId === '') throw validation('team_id is invalid'); // wrong type: body error, not a lookup
+  const [t] = ID_RE.test(teamId)
     ? await sql`select id, path from teams where id = ${teamId} and org_id = ${orgId}` : [];
   if (!t) throw notFound();
   return t;

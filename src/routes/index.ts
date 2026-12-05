@@ -10,12 +10,14 @@ import { attendeeRoutes } from '../attendees/routes.ts';
 import { coverRoutes } from '../covers/routes.ts';
 import { webhookRoutes } from '../webhooks/routes.ts';
 import { waitlistRoutes } from '../waitlist/routes.ts';
+import { teamRoutes } from '../teams/routes.ts';
 import { healthRoutes } from './health.ts';
 
 export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
   healthRoutes(app, ctx);
   await authRoutes(app, ctx);
   orgRoutes(app, ctx);
+  teamRoutes(app, ctx);
   eventRoutes(app, ctx);
   orderRoutes(app, ctx);
   refundRoutes(app, ctx);

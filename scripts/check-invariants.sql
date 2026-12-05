@@ -53,11 +53,12 @@ having coalesce(sum(amount_cents) filter (where type = 'refund'), 0) > coalesce(
 
 -- I9 order status agrees with its tickets.
 select 'I9 status vs tickets' as inv, o.id, o.status, c.v as void, c.n as live
-from orders o cross join lateral (select count(*) filter (where status = 'void') v, count(*) filter (where status <> 'void') n
-                                  from tickets where order_id = o.id) c
-where (o.status = 'refunded' and (c.n > 0 or c.v = 0))
-   or (o.status = 'partially_refunded' and (c.n = 0 or c.v = 0))
-   or (o.status = 'paid' and c.v > 0);
+from orders o left join (select order_id, count(*) filter (where status = 'void') v, count(*) filter (where status <> 'void') n
+                          from tickets where order_id is not null group by order_id) c on c.order_id = o.id
+where o.status in ('refunded', 'partially_refunded', 'paid') and (
+      (o.status = 'refunded' and (coalesce(c.n, 0) > 0 or coalesce(c.v, 0) = 0))
+   or (o.status = 'partially_refunded' and (coalesce(c.n, 0) = 0 or coalesce(c.v, 0) = 0))
+   or (o.status = 'paid' and coalesce(c.v, 0) > 0));
 
 -- I10 a cancelled event has no live state left.
 select 'I10 cancelled event live' as inv, e.id from events e
