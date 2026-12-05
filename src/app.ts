@@ -31,6 +31,20 @@ export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {
     keepAliveTimeout: 65_000,
     forceCloseConnections: 'idle',
     genReqId: () => randomUUID(),
+    // Router-level failures (bad percent-encoding, etc.) still get the envelope and headers.
+    frameworkErrors: (_e, _req, reply: any) => {
+      reply.code(400).header('x-content-type-options', 'nosniff').header('cache-control', 'no-store')
+        .send(errorBody('validation_error', 'Invalid request'));
+    },
+    // Socket-level parse failures (oversized headers, malformed HTTP) never reach Fastify routing.
+    clientErrorHandler: (e: any, socket) => {
+      if (!socket.writable) return socket.destroy();
+      const status = e?.code === 'HPE_HEADER_OVERFLOW' ? 431 : 400;
+      const body = JSON.stringify(errorBody('validation_error', status === 431 ? 'Request headers too large' : 'Invalid request'));
+      socket.end(`HTTP/1.1 ${status} ${status === 431 ? 'Request Header Fields Too Large' : 'Bad Request'}\r\n` +
+        `content-type: application/json; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(body)}\r\n` +
+        `x-content-type-options: nosniff\r\ncache-control: no-store\r\nconnection: close\r\n\r\n${body}`);
+    },
   });
 
   // Parsers never throw: a malformed body becomes BAD_BODY and the handler rejects it with 400 only

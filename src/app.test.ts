@@ -186,3 +186,14 @@ test('T01-46 malformed org ids are 404 and never reach membership', async () => 
   }
   assert.equal(membershipCalls, 0);
 });
+
+test('SL-2 non-member/staff beat body errors (bad content-type, oversize)', async () => {
+  const app = await mk();
+  const other = 'org_' + '2'.repeat(32);
+  const big = JSON.stringify({ pad: 'a'.repeat(1_048_577) });
+  const go = (tok: string, org: string, payload: string, ct: string) => app.inject({ method: 'POST', url: `/t/orgs/${org}/thing`, payload, headers: { 'content-type': ct, authorization: `Bearer ${tok}` } });
+  assert.equal((await go(TOK, other, big, 'application/json')).statusCode, 404);
+  assert.equal((await go(TOK, other, 'x', 'text/plain')).statusCode, 404);
+  assert.equal((await go(TOK, ORG, big, 'application/json')).statusCode, 403);
+  assert.equal((await go(OWNER, ORG, big, 'application/json')).statusCode, 413);
+});

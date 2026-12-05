@@ -21,6 +21,12 @@ services:
       - checkpoint_completion_target=0.9
       - -c
       - max_wal_size=1GB
+      - -c
+      - jit=off
+      - -c
+      - max_parallel_workers_per_gather=0
+    shm_size: 256mb
+    stop_grace_period: 20s
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -37,6 +43,7 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
+    stop_grace_period: 15s
     environment:
       DATABASE_URL: postgres://gatehouse:${DB_PASSWORD:-gatehouse}@db:5432/gatehouse # dev-only default
       DB_POOL_MAX: "20"

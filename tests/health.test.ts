@@ -1,6 +1,7 @@
 // Step 01 black-box rows against the running stack.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { api, BASE, expectError, psql } from './helpers.ts';
 
 const ROOT = BASE.replace(/\/api$/, '');
@@ -35,12 +36,24 @@ test('T01-06/07 junk bodies and paths never 5xx', async () => {
   for (const p of ['/api/%zz', '/api/health%00', '/api/%2e%2e/health', '/api/health;x']) {
     const r = await fetch(ROOT + p);
     assert.ok(r.status < 500 && r.status >= 200, `${p} ${r.status}`);
+    if (r.status >= 400) {
+      const b = await r.json();
+      assert.deepEqual(Object.keys(b), ['error'], p);
+      assert.ok(!JSON.stringify(b).includes('FST_'), p);
+      assert.equal(r.headers.get('x-content-type-options'), 'nosniff', p);
+    }
   }
 });
 
-test('T01-09 oversized header is rejected without killing the server', async () => {
-  const r = await fetch(BASE + '/health', { headers: { 'x-big': 'a'.repeat(20_000) } }).catch(() => null);
-  if (r) assert.ok(r.status >= 400 && r.status < 500);
+test('T01-09 oversized header gets a JSON envelope and the server lives', async () => {
+  const u = new URL(BASE);
+  const raw = await new Promise<string>((res, rej) => {
+    const s = net.connect(Number(u.port || 80), u.hostname, () =>
+      s.write(`GET /api/health HTTP/1.1\r\nhost: x\r\nx-big: ${'a'.repeat(20_000)}\r\n\r\n`));
+    let d = ''; s.on('data', (c) => (d += c)); s.on('end', () => res(d)); s.on('error', rej);
+  });
+  assert.match(raw, /^HTTP\/1\.1 431/);
+  assert.match(raw, /\{"error":\{"code":"validation_error","message":"[^"]+"\}\}$/);
   assert.equal((await fetch(BASE + '/health')).status, 200);
 });
 

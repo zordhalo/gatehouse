@@ -1,6 +1,6 @@
 // Central access control. Every route must declare config.access or the app refuses to boot.
 //   onRequest      -> 401 for every non-public route (token checked before the body is even parsed)
-//   preValidation  -> org routes: non-member 404, staff on an owner route 403
+//   onRequest (org) -> org routes: non-member 404, staff on an owner route 403 (before body parsing)
 // Resource checks (event in org, order visibility) run first thing in each handler, then body
 // validation (400), then state checks (409): precedence 401 > 404 > 403 > 400 > 409.
 import { createHash } from 'node:crypto';
@@ -50,10 +50,7 @@ export function installAccess(app: FastifyInstance, deps: AccessDeps): void {
     } else if (access !== 'optional') {
       throw unauthenticated();
     }
-  });
-
-  app.addHook('preValidation', async (req: FastifyRequest) => {
-    const access = req.routeOptions.config?.access;
+    // Org membership is checked here too (not preValidation) so 404/403 beat body parse 400/413.
     if (access !== 'org:member' && access !== 'org:owner') return;
     const orgId = (req.params as any)?.orgId;
     if (typeof orgId !== 'string' || !ID_RE.test(orgId)) throw notFound();
@@ -62,6 +59,7 @@ export function installAccess(app: FastifyInstance, deps: AccessDeps): void {
     if (access === 'org:owner' && role !== 'owner') throw forbidden();
     req.org = { id: orgId, role };
   });
+
 }
 
 /** For handlers: the owner-only check on an org:member route (after resource 404s). */
