@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx } from '../db.ts';
-import { err, notFound, validation } from '../errors.ts';
+import { err, notFound } from '../errors.ts';
 import { filePart, orgEvent } from '../attendees/routes.ts';
 import { ID_RE } from '../lib/ids.ts';
 
@@ -19,7 +19,6 @@ export function coverRoutes(app: FastifyInstance, { sql }: AppCtx) {
   app.put('/api/orgs/:orgId/events/:eventId/cover', { config: { access: 'org:member' } }, async (req) => {
     const ev = await orgEvent(sql, req);
     const buf = await filePart(req, MAX_COVER_BYTES);
-    if (!buf.length) throw validation('File is empty');
     const type = sniffImage(buf);
     if (!type) throw err(400, 'unsupported_media_type', 'Cover must be a PNG or JPEG image');
     if (ev.status === 'cancelled') throw err(409, 'event_cancelled', 'Event is cancelled');

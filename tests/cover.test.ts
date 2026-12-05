@@ -71,7 +71,8 @@ test('T07-36 degenerate uploads: empty, no file, wrong field, not multipart, tru
   const f = await base();
   const path = evPath(f.t.org.id, f.event.id) + '/cover';
   const tok = f.t.owner.token;
-  expectError(await putCover(tok, f.t.org.id, f.event.id, { bytes: new Uint8Array(0), filename: 'e.png', type: 'image/png' }), 400, 'validation_error');
+  // An empty file is not a PNG or JPEG: spec "anything else returns 400 unsupported_media_type" (steps 5-7 gate S2).
+  expectError(await putCover(tok, f.t.org.id, f.event.id, { bytes: new Uint8Array(0), filename: 'e.png', type: 'image/png' }), 400, 'unsupported_media_type');
   const noFile = new FormData(); noFile.append('note', 'hi');
   expectError(await api('PUT', path, { token: tok, raw: noFile }), 400, 'validation_error');
   expectError(await putCover(tok, f.t.org.id, f.event.id, { bytes: png(100), field: 'image', filename: 'x.png', type: 'image/png' }), 400, 'validation_error');
@@ -174,4 +175,26 @@ test('T07-42b a NUL byte in the filename is harmless', async () => {
   const r = await putCover(f.t.owner.token, f.t.org.id, f.event.id, { bytes: png(700), filename: 'a\u0000b.png', type: 'image/png' });
   assert.ok(r.status === 200 || r.status === 400, `NUL filename must not 5xx, got ${r.status}`);
   assert.ok(r.status < 500);
+});
+
+// Steps 5-7 gate B1: malformed multipart is 400 (or 413 for limits), never 500, on both file routes.
+test('GATE-B1 malformed multipart bodies never 500 on cover or import', async () => {
+  const f = await base();
+  const tok = f.t.owner.token;
+  const routes = [['PUT', evPath(f.t.org.id, f.event.id) + '/cover'], ['POST', evPath(f.t.org.id, f.event.id) + '/attendees/import']] as const;
+  const b = 'XyZbound';
+  const fields = Array.from({ length: 11 }, (_, i) => `--${b}\r\nContent-Disposition: form-data; name="f${i}"\r\n\r\nv\r\n`).join('') + `--${b}--\r\n`;
+  const truncated = `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n\x89PNG`;
+  const cases: [string, string][] = [
+    [`multipart/form-data; boundary=${b}`, fields],
+    ['multipart/form-data', `--${b}\r\n\r\nx\r\n--${b}--\r\n`],
+    [`multipart/form-data; boundary=${'a'.repeat(500)}`, `--${'a'.repeat(500)}\r\n\r\nx\r\n`],
+    [`multipart/form-data; boundary=${b}`, truncated],
+  ];
+  for (const [method, path] of routes) {
+    for (const [contentType, raw] of cases) {
+      const r = await api(method, path, { token: tok, raw, contentType });
+      assert.ok(r.status === 400 || r.status === 413, `${method} ${path} ${contentType.slice(0, 40)} -> ${r.status} ${r.text}`);
+    }
+  }
 });

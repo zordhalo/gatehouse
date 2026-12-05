@@ -165,12 +165,14 @@ test('T05-08 tickets of another order, another org, unknown or malformed ids: 40
   assert.equal(ledgerRows(foreign.order.id), 'payment:3000');
 });
 
-test('T05-09 400 outranks 409: ticket from another order on a pending order', async () => {
+// A pending order has no tickets of its own, so "Others return 409 invalid_order_state" is only reachable if the
+// order state is judged before ticket membership (steps 5-7 gate S1, D64 amended).
+test('T05-09 a pending order is 409 invalid_order_state, even with another order\'s ticket', async () => {
   const f = await fixture();
   const pending = await buyTicket(f.buyer.token, f.event.id, line(f.tt.id, 1));
   expectStatus(pending, 201);
   assert.equal(pending.body.order.status, 'pending');
-  expectError(await refund(f.t.owner.token, f.t.org.id, pending.body.order.id, [f.ids[0]]), 400, 'validation_error');
+  expectError(await refund(f.t.owner.token, f.t.org.id, pending.body.order.id, [f.ids[0]]), 409, 'invalid_order_state');
 });
 
 test('T05-10 ticket_ids matrix: 8 invalid shapes give 400, duplicates are de-duplicated', async () => {

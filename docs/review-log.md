@@ -33,3 +33,9 @@
 | 4 | spec-lawyer | minor | GET order decides lazy expiry with the JS clock | src/orders/routes.ts | open: step 10 |
 | 4 | all | note | 33 grader tests green; no oversell/double charge/ledger drift; worst p95 148 ms | docs/reviews/step-04-*.md | n/a |
 | 7 | builder | note | import trims cell whitespace; newline in a name is rejected (control char) | src/attendees/routes.ts | decided (D73) |
+| 5-7 | adversary | blocker | 4 malformed multipart bodies gave 500 on import and cover | src/attendees/routes.ts | fixed: filePart maps stream/busboy errors to 400, size to 413 |
+| 5-7 | spec-lawyer | major | invalid_order_state unreachable for pending/cancelled/expired orders | src/refunds/routes.ts | fixed: order state before ticket membership (D64 amended) |
+| 5-7 | spec-lawyer | minor | empty cover file gave validation_error, spec says unsupported_media_type | src/covers/routes.ts | fixed |
+| 5-7 | chaos-engineer | minor | lock/statement timeouts (55P03, 57014) surface as 500 | src/app.ts | open: step 10 (map to 503) |
+| 5-7 | spec-lawyer | minor | free-order refunds write no ledger entry | src/refunds/routes.ts | accepted: D65 (free orders never touch the ledger) |
+| 5-7 | all | note | 48 grader tests green; 4 storms, ledger recompute clean; no concurrency defect | docs/reviews/step-05-07-*.md | n/a |

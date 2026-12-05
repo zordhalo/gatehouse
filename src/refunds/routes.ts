@@ -51,11 +51,12 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
       const [o] = await tx`select * from orders where id = ${orderId} for update`;
       const items = await itemsOf(tx, orderId);
       await lockTypes(tx, items.map((i) => i.ticket_type_id));
-      // Membership (400) before any 409; unknown, malformed and foreign ids look the same.
+      // An order that can't be refunded (pending/cancelled/expired has no tickets of its own) is 409 first;
+      // for refundable orders, ticket membership (400) comes before the per-ticket 409s.
+      if (o!.status !== 'paid' && o!.status !== 'partially_refunded') throw err(409, 'invalid_order_state', 'Order cannot be refunded');
       const found = ids.every((id) => ID_RE.test(id)) ? await tx`select id, order_id from tickets where id = any(${ids}::text[])` : [];
       if (found.length !== ids.length || found.some((t) => t.order_id !== orderId)) throw validation('Every ticket must belong to this order');
       const ts = await tx`select id, status, price_cents, ticket_type_id from tickets where id = any(${ids}::text[]) order by id for update`;
-      if (o!.status !== 'paid' && o!.status !== 'partially_refunded') throw err(409, 'invalid_order_state', 'Order cannot be refunded');
       if (ts.some((t) => t.status === 'void')) throw err(409, 'already_refunded', 'Ticket is already refunded');
       if (ts.some((t) => t.status === 'checked_in')) throw err(409, 'ticket_checked_in', 'Ticket is already checked in');
 

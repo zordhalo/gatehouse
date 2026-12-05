@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx, type Sql } from '../db.ts';
-import { err, notFound, validation } from '../errors.ts';
+import { AppError, err, notFound, validation } from '../errors.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject, EMAIL, queryStr, str } from '../http/validate.ts';
 import { csvRow, parseCsv } from '../lib/csv.ts';
@@ -29,10 +29,17 @@ export async function filePart(req: FastifyRequest, max: number): Promise<Buffer
   if (!req.isMultipart()) throw validation('Expected multipart/form-data with a file field');
   let buf: Buffer | undefined;
   // parts() surfaces busboy's limits as errors: a second file is FilesLimitError (413), past `max` is 413.
-  for await (const part of req.parts({ limits: { fileSize: max, files: 1, fields: 10, parts: 20 } })) {
-    if (part.type !== 'file') continue;
-    if (part.fieldname !== 'file') { await part.toBuffer(); throw validation('Expected multipart/form-data with a file field'); }
-    buf = await part.toBuffer();
+  // Any other multipart/stream failure (no boundary, truncated body, too many fields) is malformed input: 400, never 500.
+  try {
+    for await (const part of req.parts({ limits: { fileSize: max, files: 1, fields: 10, parts: 20 } })) {
+      if (part.type !== 'file') continue;
+      if (part.fieldname !== 'file') { await part.toBuffer(); throw validation('Expected multipart/form-data with a file field'); }
+      buf = await part.toBuffer();
+    }
+  } catch (e: any) {
+    if (e instanceof AppError) throw e;
+    if (e?.statusCode === 413) throw err(413, 'payload_too_large', 'File too large');
+    throw validation('Malformed multipart body');
   }
   if (!buf) throw validation('Expected multipart/form-data with a file field');
   return buf;
