@@ -30,7 +30,7 @@ Key design points:
 - **Performance**: indexes for every list route; ledger summary from an indexed aggregate; load report below.
 
 ## Project layout
-<short tree, same as CLAUDE.md>
+`src/` (server, app, config, db, errors, access, routes/, services/, lib/), `migrations/` (SQL), `tests/` (black-box, conc/, slow/), `scripts/`, `docs/` (spec, plan, research, reviews, checklist). Grows per step; see `CLAUDE.md`.
 
 ## Tests
 Black-box HTTP suite using `node:test`, run against the compose stack.

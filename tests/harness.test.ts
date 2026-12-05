@@ -1,7 +1,8 @@
 // Filesystem checks on the harness itself (no network, no stack). Rows T00-03, T00-17..T00-25, T00-28.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 
@@ -87,4 +88,24 @@ test('T00-25 submission docs have required sections', () => {
 test('T00-28 no ignored artefacts tracked', () => {
   const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n');
   assert.ok(!tracked.some((f) => f.startsWith('node_modules/') || f === '.env' || f === 'tests/load/seed.json'));
+});
+
+test('T00-04 erasableSyntaxOnly rejects enum', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh-enum-'));
+  writeFileSync(join(dir, 'x.ts'), 'export enum E { A }\n');
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { ...JSON.parse(read('tsconfig.json')).compilerOptions, types: [] }, include: ['x.ts'] }));
+  const tsc = join(ROOT, 'node_modules/.bin/tsc');
+  assert.throws(() => execFileSync(tsc, ['-p', dir], { stdio: 'pipe' }));
+});
+
+test('T00-26 scan-secrets exits 1 on a planted secret and 0 on a clean repo', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh-scan-'));
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
+  git('init', '-q');
+  writeFileSync(join(dir, 'ok.ts'), 'const password = input.password;\n');
+  git('add', '.');
+  execFileSync('bash', [join(ROOT, 'scripts/scan-secrets.sh')], { cwd: dir, stdio: 'pipe' });
+  writeFileSync(join(dir, 'compose.yml'), 'POSTGRES_PASSWORD: "hunter2hunter2"\n'); // dev-only planted fixture
+  git('add', '.');
+  assert.throws(() => execFileSync('bash', [join(ROOT, 'scripts/scan-secrets.sh')], { cwd: dir, stdio: 'pipe' }));
 });

@@ -46,6 +46,13 @@ test('T00-07 api() JSON body vs raw bytes', async () => {
   assert.equal(seen.headers['content-type'], 'text/csv');
 });
 
+test('T00-06b api() sends an empty token as an empty Bearer and never follows redirects', async () => {
+  await h.api('GET', '/me', { token: '' });
+  assert.match(seen.headers.authorization ?? '', /^Bearer ?$/); // fetch trims trailing whitespace
+  reply = (_q, s) => s.writeHead(301, { location: '/elsewhere' }).end();
+  assert.equal((await h.api('GET', '/x')).status, 301);
+});
+
 test('T00-08 api() sends idempotency-key', async () => {
   await h.api('POST', '/x', { idem: 'key-1', body: {} });
   assert.equal(seen.headers['idempotency-key'], 'key-1');
@@ -60,13 +67,17 @@ test('T00-09 api() tolerates non-JSON and empty bodies', async () => {
 });
 
 test('T00-10 expectError is strict', async () => {
-  const ok = { status: 409, body: { error: { code: 'sold_out', message: 'm' } }, text: 'x', headers: new Headers() };
+  const ok = { status: 409, body: { error: { code: 'sold_out', message: 'm' } }, text: 'x', headers: new Headers({ 'content-type': 'application/json' }) };
   h.expectError(ok, 409, 'sold_out');
   assert.throws(() => h.expectError(ok, 400, 'sold_out'));
   assert.throws(() => h.expectError(ok, 409, 'slug_taken'));
   assert.throws(() => h.expectError({ ...ok, body: { error: { code: 'sold_out' } } }, 409, 'sold_out'));
   assert.throws(() => h.expectError({ ...ok, body: { error: { code: 'sold_out', message: 'm' }, x: 1 } }, 409, 'sold_out'));
   assert.throws(() => h.expectError({ ...ok, body: '<html>' }, 409, 'sold_out'));
+  assert.throws(() => h.expectError({ ...ok, body: { error: { code: 'sold_out', message: 'm', stack: 'x' } } }, 409, 'sold_out'));
+  assert.throws(() => h.expectError({ ...ok, body: { error: null } }, 409, 'sold_out'), assert.AssertionError);
+  assert.throws(() => h.expectError({ ...ok, body: { error: { code: 'sold_out', message: '' } } }, 409, 'sold_out'));
+  assert.throws(() => h.expectError({ ...ok, headers: new Headers({ 'content-type': 'text/html' }) }, 409, 'sold_out'));
 });
 
 test('T00-11 listAll follows cursors across pages in order', async () => {

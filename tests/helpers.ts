@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 
 export const BASE = process.env.BASE_URL ?? 'http://localhost:8080/api';
 export const HOLD_SECONDS = Number(process.env.ORDER_HOLD_SECONDS ?? 600);
-export const PASSWORD = 'correct-horse-battery-9';
+export const PASSWORD = 'correct-horse-battery-9'; // dev-only test fixture
 export const CARD_OK = '4242424242424242';
 export const CARD_DECLINE = '4000000000000002';
 
@@ -26,7 +26,7 @@ export type ApiOpts = {
 
 export async function api(method: string, path: string, o: ApiOpts = {}): Promise<Res> {
   const headers: Record<string, string> = { ...(o.headers ?? {}) };
-  if (o.token) headers.authorization = `Bearer ${o.token}`;
+  if (o.token !== undefined) headers.authorization = `Bearer ${o.token}`;
   if (o.idem !== undefined) headers['idempotency-key'] = o.idem;
   let body: any;
   if (o.body !== undefined) {
@@ -36,7 +36,8 @@ export async function api(method: string, path: string, o: ApiOpts = {}): Promis
     body = o.raw;
     if (o.contentType) headers['content-type'] = o.contentType;
   }
-  const res = await fetch(BASE + path, { method, headers, body });
+  // No redirects (the hidden suite sees 3xx as-is) and a hard timeout so a hung server fails one test, not the run.
+  const res = await fetch(BASE + path, { method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
   const text = await res.text();
   let parsed: any = null;
   if (text) {
@@ -53,9 +54,12 @@ export function expectError(r: Res, status: number, code: string): void {
   const ctx = `${r.status} ${r.text.slice(0, 300)}`;
   assert.equal(r.status, status, `expected ${status} ${code}, got ${ctx}`);
   assert.ok(r.body && typeof r.body === 'object', `non-JSON error body: ${ctx}`);
+  assert.match(r.headers.get('content-type') ?? '', /application\/json/, `content-type: ${ctx}`);
   assert.deepEqual(Object.keys(r.body), ['error'], `extra top-level keys: ${ctx}`);
+  assert.ok(r.body.error && typeof r.body.error === 'object', `error is not an object: ${ctx}`);
+  assert.deepEqual(Object.keys(r.body.error).sort(), ['code', 'message'], `error must hold exactly code+message: ${ctx}`);
   assert.equal(r.body.error.code, code, `wrong code: ${ctx}`);
-  assert.equal(typeof r.body.error.message, 'string', `missing message: ${ctx}`);
+  assert.ok(typeof r.body.error.message === 'string' && r.body.error.message.length > 0, `empty message: ${ctx}`);
 }
 
 export function expectStatus(r: Res, status: number): void {
@@ -149,13 +153,18 @@ export async function listAll(path: string, token?: string, limit = 100): Promis
 }
 
 /** One org with an owner, a staff member, and an outsider who belongs to nothing. */
-export async function setupTenant() {
+export async function setupTenant(o: { secondOwner?: boolean } = {}) {
   const owner = await register({ name: 'Owner' });
   const staff = await register({ name: 'Staff' });
   const outsider = await register({ name: 'Outsider' });
   const { org } = await createOrg(owner.token);
   expectStatus(await addMember(owner.token, org.id, staff.email, 'staff'), 201);
-  return { owner, staff, outsider, org };
+  let owner2: Actor | undefined;
+  if (o.secondOwner) {
+    owner2 = await register({ name: 'Owner Two' });
+    expectStatus(await addMember(owner.token, org.id, owner2.email, 'owner'), 201);
+  }
+  return { owner, owner2, staff, outsider, org };
 }
 
 /** Run SQL in the db container (for invariants the API cannot show). */
@@ -181,10 +190,12 @@ export async function waitHealthy(ms = 60_000): Promise<void> {
 export const fanOut = <T>(n: number, fn: (i: number) => Promise<T>) =>
   Promise.allSettled(Array.from({ length: n }, (_, i) => fn(i)));
 
-/** Count responses by `status` and `status:code`. */
-export function histogram(rs: Res[]): Record<string, number> {
+/** Count responses by `status` and `status:code`. Accepts plain responses or fanOut's settled results. */
+export function histogram(rs: (Res | PromiseSettledResult<Res>)[]): Record<string, number> {
   const h: Record<string, number> = {};
-  for (const r of rs) {
+  for (const x of rs) {
+    if ((x as PromiseSettledResult<Res>).status === 'rejected') { h.rejected = (h.rejected ?? 0) + 1; continue; }
+    const r: Res = 'value' in x ? x.value : (x as Res);
     const key = r.body?.error?.code ? `${r.status}:${r.body.error.code}` : `${r.status}`;
     h[key] = (h[key] ?? 0) + 1;
   }

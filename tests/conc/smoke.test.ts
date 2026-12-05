@@ -14,6 +14,6 @@ test('T00-16 fanOut runs all calls concurrently and histogram counts them', asyn
   });
   assert.equal(settled.length, 50);
   assert.ok(peak > 1, 'calls ran concurrently');
-  const counts = histogram(settled.map((s) => (s as PromiseFulfilledResult<Res>).value));
+  const counts = histogram(settled);
   assert.deepEqual(counts, { '201': 1, '409:sold_out': 49 });
 });
