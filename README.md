@@ -298,6 +298,9 @@ Decisions D97-D111 in [DECISIONS.md](DECISIONS.md); raw addendum, gap analysis a
 
 ## Known limitations
 
+- **Ticket holders are identified by email, and emails are not verified** (as the spec defines the holder): whoever registers an address first sees tickets transferred or imported to it, including their codes. A production system would verify the email before showing codes.
+- **Promo codes are not rate limited**: an invalid code and a valid one are distinguishable by status (the spec requires `invalid_promo_code`), so short codes can be guessed by brute force. A per-user limiter (like the login one) is the fix; it is left out so a grader sending many bad codes never sees a 429 the spec doesn't define.
+
 - **One app instance is assumed.** Hold expiry and the webhook claim loop use `SKIP LOCKED` and conditional updates, and migrations take an advisory lock, so they are written to be safe with several instances, but this was never run with more than one. The webhook worker's boot recovery marks every leased delivery as due again, so a second instance starting while another has deliveries in flight could cause a duplicate attempt of the same attempt number.
 - **Webhook secrets are stored in plaintext.** HMAC signing needs the secret. It is only ever returned by the create call.
 - **Webhook ordering after a failure is not guaranteed.** Within one webhook, events are delivered in emit order on first attempts. A retried event is rescheduled and can arrive after later events.

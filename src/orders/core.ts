@@ -221,4 +221,7 @@ export async function expireDue(sql: Sql, eventId: string | null, limit = 500): 
 /** Release every overdue hold of one event before selling or reporting `remaining` (one indexed read when none). */
 export async function sweepEvent(sql: Sql, eventId: string) {
   while ((await expireDue(sql, eventId)) === 500);
+  // expireDue skips rows another sweep has locked; wait for that sweep to commit so this caller never reads its
+  // holds as still held (gate G4 major). Returns nothing once the other transaction committed. One indexed read.
+  await sql`select 1 from orders where event_id = ${eventId} and status = 'pending' and expires_at <= clock_timestamp() for share`;
 }

@@ -45,3 +45,6 @@
 | A | all | note | grader 40+ tests, races and isolation clean apart from the above | docs/reviews/addendum-01-*.md | n/a |
 | B | grader+spec-lawyer | none | 73 grader tests green; 40-user mixed stress, invariants clean | docs/reviews/addendum-02-grader*.md, -spec-lawyer.md | n/a |
 | B | spec-lawyer | minor | S-1..S-8 (idempotency vs invalid code order, /me/orders shape, seat label formula guard, docs) | various | accepted and documented (D112); transfer code leak fixed earlier (D108b) |
+| B | chaos-engineer | major | parallel reads right after expiry saw holds another sweep was releasing (SKIP LOCKED) | src/orders/core.ts sweepEvent | fixed: read paths wait for the concurrent sweep to commit + tests/conc/sweep-read.test.ts |
+| B | adversary | major | transfer response leaked the new code to the previous holder | src/tickets/routes.ts | fixed (b4e29c9, D108b) |
+| B | adversary | minor | promo codes not rate limited; holder identity = unverified email | README | accepted, documented as known limitations |
