@@ -1,7 +1,7 @@
 // The spec's error codes, by status. AppError refuses a code that is not listed for its status,
 // so a typo cannot ship. Every non-2xx body is {"error":{"code","message"}}.
 export const ERROR_CODES = {
-  400: ['validation_error', 'invalid_local_time', 'invalid_card', 'max_per_order_exceeded', 'unsupported_media_type', 'team_too_deep', 'team_cycle'],
+  400: ['validation_error', 'invalid_local_time', 'invalid_card', 'max_per_order_exceeded', 'unsupported_media_type', 'team_too_deep', 'team_cycle', 'invalid_promo_code'],
   401: ['unauthenticated'],
   402: ['payment_declined'],
   403: ['forbidden'],
@@ -10,7 +10,8 @@ export const ERROR_CODES = {
     'email_taken', 'slug_taken', 'already_member', 'last_owner', 'no_ticket_types', 'event_cancelled',
     'quantity_below_sold', 'sold_out', 'sales_closed', 'idempotency_conflict', 'invalid_order_state',
     'already_refunded', 'ticket_checked_in', 'not_sold_out', 'already_on_waitlist', 'already_checked_in', 'ticket_void',
-    'team_not_empty',
+    'team_not_empty', 'promo_code_taken', 'promo_code_exhausted', 'promo_code_already_used', 'max_redemptions_below_used',
+    'seat_unavailable', 'transfer_closed', 'transfer_limit_reached',
   ],
   413: ['payload_too_large'],
   429: ['rate_limited'],

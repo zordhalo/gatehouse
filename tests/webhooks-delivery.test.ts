@@ -17,7 +17,7 @@ before(async () => { if (!SKIP) rx = await startWebhookReceiver(); });
 after(async () => { if (rx) await rx.close(); });
 const newPath = () => `/${uniq()}`;
 const typesOf = (hs: RecordedHit[]) => hs.map((h) => h.json?.type);
-const TICKET_KEYS = ['checked_in_at', 'event_id', 'holder_email', 'holder_name', 'id', 'order_id', 'status', 'ticket_type_id'];
+const TICKET_KEYS = ['checked_in_at', 'event_id', 'fee_cents', 'holder_email', 'holder_name', 'id', 'order_id', 'price_paid_cents', 'refunded_cents', 'seat', 'status', 'tax_cents', 'ticket_type_id', 'transfer_count']; // + Addendum B fields
 
 test('T08-28 order.paid payload: envelope keys, data.order, data.tickets without codes, Z timestamp', opts, async () => {
   const f = await orgFixture();

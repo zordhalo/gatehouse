@@ -32,7 +32,7 @@ test('T05-46 25 refunds race one cancel: only 201/409, every ticket voided and r
   assert.equal(psql(`select count(*)||','||coalesce(sum(amount_cents),0) from ledger where order_id='${paid.order.id}' and type='refund'`).split(',')[1], '25000', 'each ticket refunded exactly once');
   assert.equal(psql(`select sum(amount_cents) from refunds where order_id='${paid.order.id}'`), '25000');
   const l = await ledger(t.owner.token, t.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 25000, refunded_cents: 25000, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: 25000, refunded_cents: 25000, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   assert.equal(psql(`select sold||','||held from ticket_types where id='${tt.id}'`), '0,0');
   clean(t.org.id);
 });
@@ -63,7 +63,7 @@ test('T05-47 30 pays race one cancel: each order ends refunded or cancelled, gro
     }
   });
   const l = await ledger(t.owner.token, t.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: gross, refunded_cents: gross, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: gross, refunded_cents: gross, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   assert.equal(psql(`select sold||','||held from ticket_types where id='${tt.id}'`), '0,0');
   clean(t.org.id);
 });

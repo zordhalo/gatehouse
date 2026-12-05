@@ -83,7 +83,7 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-export const EXPORT_HEADER = 'ticket_id,email,name,ticket_type,status,checked_in_at';
+export const EXPORT_HEADER = 'ticket_id,email,name,ticket_type,seat,status,checked_in_at';
 
 // ---- covers ----
 export const putCover = (token: string | undefined, orgId: string, eventId: string, o: UploadOpts) =>

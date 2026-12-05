@@ -85,13 +85,13 @@ test('ADD-1.157/158/159 ledger: owner sees all, a lead only entries for led even
   const gross = sum(rows.filter((x) => x.type === 'payment').map((x) => x.amount_cents));
   const refunded = sum(rows.filter((x) => x.type === 'refund').map((x) => x.amount_cents));
   assert.equal(gross, f.price.music + f.price.jazz);
-  assert.deepEqual(music.body.summary, { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded });
+  assert.deepEqual(music.body.summary, { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded, fees_cents: 0, tax_cents: 0 });
 
   const toronto = await ledgerOf(f.leadToronto.token, o);
   expectStatus(toronto, 200);
   assert.deepEqual(toronto.body.summary, {
     gross_cents: f.price.toronto + f.price.music + f.price.jazz + f.price.sports, refunded_cents: 0,
-    net_cents: f.price.toronto + f.price.music + f.price.jazz + f.price.sports,
+    net_cents: f.price.toronto + f.price.music + f.price.jazz + f.price.sports, fees_cents: 0, tax_cents: 0,
   });
   assert.ok(!toronto.body.items.some((x: any) => x.order_id === f.ev.none.order.id), 'no-team events are in nobody\'s lead ledger');
 });
@@ -103,7 +103,7 @@ test('ADD-1.160/161 a refund by the lead shows up in rows and summary; summary i
   const r = await ledgerOf(f.leadMusic.token, o);
   expectStatus(r, 200);
   assert.deepEqual(r.body.summary, {
-    gross_cents: f.price.music + f.price.jazz, refunded_cents: f.price.jazz, net_cents: f.price.music,
+    gross_cents: f.price.music + f.price.jazz, refunded_cents: f.price.jazz, net_cents: f.price.music, fees_cents: 0, tax_cents: 0,
   });
   assert.equal(r.body.items.length, 3);
   const seen: any[] = [];
@@ -130,7 +130,7 @@ test('ADD-1.162/163 ledger: a lead of an empty team gets an empty page; members 
   const r = await ledgerOf(lone.token, f.orgId);
   expectStatus(r, 200);
   assert.deepEqual(r.body.items, []);
-  assert.deepEqual(r.body.summary, { gross_cents: 0, refunded_cents: 0, net_cents: 0 });
+  assert.deepEqual(r.body.summary, { gross_cents: 0, refunded_cents: 0, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   for (const who of [f.memberJazz, f.memberSports, f.staffNoTeam]) forbidden(await ledgerOf(who.token, f.orgId));
 });
 

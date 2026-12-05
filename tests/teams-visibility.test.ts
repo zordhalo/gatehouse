@@ -426,7 +426,7 @@ test('ADD-1.157-163 ledger list: owner sees every entry; members and staff in no
   expectStatus(r, 200);
   assert.deepEqual(ids(r.body.items.map((x: any) => ({ id: x.order_id }))), KEYS.map((k) => f.ev[k].order.id as string).sort());
   const gross = KEYS.reduce((s, k) => s + f.price[k], 0);
-  assert.deepEqual(r.body.summary, { gross_cents: gross, refunded_cents: 0, net_cents: gross });
+  assert.deepEqual(r.body.summary, { gross_cents: gross, refunded_cents: 0, net_cents: gross, fees_cents: 0, tax_cents: 0 });
   for (const who of [f.memberJazz, f.memberSports, f.staffNoTeam]) forbidden(await api('GET', `/orgs/${f.orgId}/ledger`, { token: who.token }));
   expectError(await api('GET', `/orgs/${f.orgId}/ledger`, { token: f.outsider.token }), 404, 'not_found');
 });

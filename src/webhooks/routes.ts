@@ -10,7 +10,7 @@ import { toIso } from '../lib/dto.ts';
 import { ID_RE } from '../lib/ids.ts';
 import { checkWebhookUrl } from './ssrf.ts';
 
-export const EVENT_TYPES = ['order.paid', 'order.refunded', 'ticket.checked_in', 'waitlist.promoted', 'event.cancelled'];
+export const EVENT_TYPES = ['order.paid', 'order.refunded', 'ticket.checked_in', 'waitlist.promoted', 'event.cancelled', 'ticket.transferred'];
 
 const webhookDto = (w: any) => ({ id: w.id, org_id: w.org_id, url: w.url, events: w.events, created_at: toIso(w.created_at) });
 const attemptDto = (a: any) => ({

@@ -226,8 +226,8 @@ test('G11 ledger: shape, owner-only, oldest first, summary covers whole org rega
   const full = await ledger(s.owner.token, s.org.id);
   expectStatus(full, 200);
   assert.deepEqual(Object.keys(full.body).sort(), ['items', 'next_cursor', 'summary']);
-  assert.deepEqual(Object.keys(full.body.summary).sort(), ['gross_cents', 'net_cents', 'refunded_cents']);
-  assert.deepEqual(full.body.summary, { gross_cents: gross, refunded_cents: 1000, net_cents: gross - 1000 });
+  assert.deepEqual(Object.keys(full.body.summary).sort(), ['fees_cents', 'gross_cents', 'net_cents', 'refunded_cents', 'tax_cents']);
+  assert.deepEqual(full.body.summary, { gross_cents: gross, refunded_cents: 1000, net_cents: gross - 1000, fees_cents: 0, tax_cents: 0 });
   assert.equal(full.body.items.length, 6);
   const times = full.body.items.map((e: any) => e.created_at);
   times.forEach((t: string) => assert.match(t, ISO_Z));
@@ -255,7 +255,7 @@ test('G12 ledger access + validation: staff 403, outsider 404, anon 401; limit=0
   expectError(await ledger(s.owner.token, s.org.id, 'cursor=forged'), 400, 'validation_error');
   expectStatus(await ledger(s.owner.token, s.org.id, 'limit=1000'), 200);
   const empty = await ledger(s.owner.token, s.org.id);
-  assert.deepEqual(empty.body, { items: [], next_cursor: null, summary: { gross_cents: 0, refunded_cents: 0, net_cents: 0 } });
+  assert.deepEqual(empty.body, { items: [], next_cursor: null, summary: { gross_cents: 0, refunded_cents: 0, net_cents: 0, fees_cents: 0, tax_cents: 0 } });
 });
 
 test('G13 free orders write no ledger entry; paid-then-cancelled never double counts; declined card writes nothing', async () => {
@@ -267,7 +267,7 @@ test('G13 free orders write no ledger entry; paid-then-cancelled never double co
   const o = await buyTicket(s.buyer.token, s.event.id, line(paidTt.id, 1));
   expectStatus(await payOrder(s.buyer.token, o.body.order.id, '4000000000000002'), 402);
   const l = await ledger(s.owner.token, s.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 0, refunded_cents: 0, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: 0, refunded_cents: 0, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   assert.equal(l.body.items.length, 0);
 });
 
@@ -294,7 +294,7 @@ test('G14 cancel: owner only, voids ALL tickets (checked-in too), refunds paid o
   assert.equal(o3.body.order.status, 'cancelled');
   for (const t of [...o1.body.tickets, ...o2.body.tickets]) assert.equal(t.status, 'void');
   const l = await ledger(s.owner.token, s.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 6000, refunded_cents: 6000, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: 6000, refunded_cents: 6000, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   assert.deepEqual(orgInvariants(s.org.id), []);
   // public routes now 404, orders 404, re-cancel 409, mutations 409 event_cancelled
   expectStatus(await api('GET', `/events/${s.event.id}`), 404);
@@ -326,7 +326,7 @@ test('G16 cancel with refund-by-partial then cancel: refunded_cents == total of 
   expectStatus(await refund(s.owner.token, s.org.id, p.order.id, p.tickets.slice(0, 1).map((t: any) => t.id)), 201);
   expectStatus(await cancelEvent(s.owner.token, s.org.id, s.event.id), 200);
   const l = await ledger(s.owner.token, s.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 1332, refunded_cents: 1332, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: 1332, refunded_cents: 1332, net_cents: 0, fees_cents: 0, tax_cents: 0 });
 });
 
 // ======================= WAITLIST =======================
@@ -453,7 +453,7 @@ test('G24 refund releases a unit and promotes; promoted buyer can pay', async ()
   assert.equal(paid.body.order.status, 'paid');
   assert.equal(paid.body.tickets.length, 1);
   const l = await ledger(s.owner.token, s.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 1600, refunded_cents: 800, net_cents: 800 });
+  assert.deepEqual(l.body.summary, { gross_cents: 1600, refunded_cents: 800, net_cents: 800, fees_cents: 0, tax_cents: 0 });
   assert.deepEqual(orgInvariants(s.org.id), []);
 });
 
@@ -646,7 +646,7 @@ test('G36 import: valid rows -> comp tickets (no order, no ledger), bad rows rep
   r.body.errors.forEach((e: any) => { assert.equal(typeof e.reason, 'string'); assert.deepEqual(Object.keys(e).sort(), ['reason', 'row']); });
   assert.equal(await remaining(s.event.id, s.tt.id), 8);
   const l = await ledger(s.owner.token, s.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 0, refunded_cents: 0, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: 0, refunded_cents: 0, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   const att = await api('GET', `${evPath(s.org.id, s.event.id)}/attendees`, { token: s.owner.token });
   assert.equal(att.body.items.length, 2);
   assert.ok(att.body.items.every((t: any) => t.status === 'valid'));
@@ -729,16 +729,16 @@ test('G41 export: text/csv, exact header, every ticket in every status, formulas
   expectStatus(r, 200);
   assert.match(r.headers.get('content-type') ?? '', /^text\/csv/);
   const rows = parseCsv(r.text).filter((x) => x.length > 1 || x[0] !== '');
-  assert.deepEqual(rows[0], ['ticket_id', 'email', 'name', 'ticket_type', 'status', 'checked_in_at']);
+  assert.deepEqual(rows[0], ['ticket_id', 'email', 'name', 'ticket_type', 'seat', 'status', 'checked_in_at']);
   assert.equal(rows.length - 1, names.length + 1, 'every ticket in every status');
-  const statuses = new Set(rows.slice(1).map((x) => x[4]));
+  const statuses = new Set(rows.slice(1).map((x) => x[5])); // + seat column (Addendum B)
   assert.ok(statuses.has('checked_in') && statuses.has('void') && statuses.has('valid'), [...statuses].join());
   for (const row of rows.slice(1)) {
     for (const cell of row) assert.ok(!/^[=+\-@\t\r]/.test(cell), `unsafe cell leads with formula char: ${JSON.stringify(cell)}`);
     assert.ok(!/^\s+[=+\-@]/.test(row[2]), `unsafe padded cell: ${JSON.stringify(row[2])}`);
   }
   const checked = rows.find((x) => x[0] === tickets[0].id)!;
-  assert.match(checked[5], ISO_Z);
+  assert.match(checked[6], ISO_Z); // checked_in_at moved right by the seat column
   assert.ok(rows.some((x) => x[2].includes('Plain, "Quoted"')), 'comma+quote name round-trips');
   assert.ok(rows.some((x) => x[2].includes('Zoë 日本')), 'unicode intact');
   // permissions

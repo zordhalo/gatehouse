@@ -52,7 +52,7 @@ test('T05-30 cancel with paid orders: fully refunded, partially refunded and unt
   assert.equal(ledgerRows(C.order.id), 'payment:3000,refund:3000');
   assert.equal(psql(`select string_agg(distinct void_reason, ',') from tickets where order_id='${C.order.id}'`), 'event_cancelled');
   const l = await ledger(f.t.owner.token, f.t.org.id);
-  assert.deepEqual(l.body.summary, { gross_cents: 9000, refunded_cents: 9000, net_cents: 0 });
+  assert.deepEqual(l.body.summary, { gross_cents: 9000, refunded_cents: 9000, net_cents: 0, fees_cents: 0, tax_cents: 0 });
   const g = await api('GET', `/orders/${C.order.id}`, { token: f.buyer.token });
   assert.equal(g.body.order.status, 'refunded');
   assert.ok(g.body.tickets.every((k: any) => k.status === 'void'));

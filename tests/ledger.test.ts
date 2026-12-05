@@ -38,7 +38,7 @@ test('T05-23 entry shape and order: payment then refund, oldest first', async ()
   const r = await ledger(f.t.owner.token, f.t.org.id);
   expectStatus(r, 200);
   assert.deepEqual(Object.keys(r.body).sort(), ['items', 'next_cursor', 'summary']);
-  assert.deepEqual(Object.keys(r.body.summary).sort(), ['gross_cents', 'net_cents', 'refunded_cents']);
+  assert.deepEqual(Object.keys(r.body.summary).sort(), ['fees_cents', 'gross_cents', 'net_cents', 'refunded_cents', 'tax_cents']);
   assert.equal(r.body.next_cursor, null);
   assert.equal(r.body.items.length, 2);
   const [pay, ref] = r.body.items;
@@ -53,7 +53,7 @@ test('T05-23 entry shape and order: payment then refund, oldest first', async ()
   assert.deepEqual([ref.type, ref.amount_cents], ['refund', 1000]);
   assert.ok(Date.parse(pay.created_at) <= Date.parse(ref.created_at));
   assert.notEqual(pay.id, ref.id);
-  assert.deepEqual(r.body.summary, { gross_cents: 2000, refunded_cents: 1000, net_cents: 1000 });
+  assert.deepEqual(r.body.summary, { gross_cents: 2000, refunded_cents: 1000, net_cents: 1000, fees_cents: 0, tax_cents: 0 });
 });
 
 test('T05-24 summary is identical on every page and matches independent sums', async () => {
@@ -63,7 +63,7 @@ test('T05-24 summary is identical on every page and matches independent sums', a
   await buy(f, 1); // 1000, untouched
   expectStatus(await refund(f.t.owner.token, f.t.org.id, a.order.id, [a.tickets[0].id]), 201);
   expectStatus(await refund(f.t.owner.token, f.t.org.id, b.order.id, b.tickets.map((k: any) => k.id)), 201);
-  const expected = { gross_cents: 6000, refunded_cents: 3000, net_cents: 3000 };
+  const expected = { gross_cents: 6000, refunded_cents: 3000, net_cents: 3000, fees_cents: 0, tax_cents: 0 };
   for (const limit of [1, 2, 3, 100]) {
     let cursor: string | null = null;
     let n = 0;
@@ -87,11 +87,11 @@ test('T05-25 gross keeps refunded and event-cancelled orders; free orders add 0'
   await paidOrder(f.buyer.token, f.event.id, line(free.id, 3));
   expectStatus(await refund(f.t.owner.token, f.t.org.id, a.order.id, a.tickets.map((k: any) => k.id)), 201);
   let r = await ledger(f.t.owner.token, f.t.org.id);
-  assert.deepEqual(r.body.summary, { gross_cents: 3000, refunded_cents: 2000, net_cents: 1000 });
+  assert.deepEqual(r.body.summary, { gross_cents: 3000, refunded_cents: 2000, net_cents: 1000, fees_cents: 0, tax_cents: 0 });
   assert.equal(r.body.items.length, 3, 'free order has no ledger row');
   expectStatus(await cancelEvent(f.t.owner.token, f.t.org.id, f.event.id), 200);
   r = await ledger(f.t.owner.token, f.t.org.id);
-  assert.deepEqual(r.body.summary, { gross_cents: 3000, refunded_cents: 3000, net_cents: 0 });
+  assert.deepEqual(r.body.summary, { gross_cents: 3000, refunded_cents: 3000, net_cents: 0, fees_cents: 0, tax_cents: 0 });
 });
 
 test('T05-26 pagination: 30 entries by 7, limit edges, bad and foreign cursors', async () => {
@@ -146,7 +146,7 @@ test('T05-28 empty org ledger', async () => {
   const t = await setupTenant();
   const r = await ledger(t.owner.token, t.org.id);
   expectStatus(r, 200);
-  assert.deepEqual(r.body, { items: [], next_cursor: null, summary: { gross_cents: 0, refunded_cents: 0, net_cents: 0 } });
+  assert.deepEqual(r.body, { items: [], next_cursor: null, summary: { gross_cents: 0, refunded_cents: 0, net_cents: 0, fees_cents: 0, tax_cents: 0 } });
 });
 
 test('T05-29 tenants are isolated', async () => {
@@ -158,8 +158,8 @@ test('T05-29 tenants are isolated', async () => {
   const lb = await ledger(b.t.owner.token, b.t.org.id);
   assert.deepEqual(la.body.items.map((e: any) => e.order_id), [oa.order.id]);
   assert.deepEqual(lb.body.items.map((e: any) => e.order_id), [ob.order.id]);
-  assert.deepEqual(la.body.summary, { gross_cents: 2000, refunded_cents: 0, net_cents: 2000 });
-  assert.deepEqual(lb.body.summary, { gross_cents: 2100, refunded_cents: 0, net_cents: 2100 });
+  assert.deepEqual(la.body.summary, { gross_cents: 2000, refunded_cents: 0, net_cents: 2000, fees_cents: 0, tax_cents: 0 });
+  assert.deepEqual(lb.body.summary, { gross_cents: 2100, refunded_cents: 0, net_cents: 2100, fees_cents: 0, tax_cents: 0 });
   expectError(await ledger(a.t.owner.token, b.t.org.id), 404, 'not_found');
   expectError(await ledger(b.t.owner.token, a.t.org.id), 404, 'not_found');
   assert.equal(sum(la.body.items.map((e: any) => e.amount_cents)), 2000);

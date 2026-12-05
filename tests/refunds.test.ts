@@ -8,7 +8,7 @@ import {
 
 const line = (ttId: string, quantity = 1) => [{ ticket_type_id: ttId, quantity }];
 const REFUND_KEYS = ['amount_cents', 'created_at', 'id', 'order_id', 'ticket_ids'];
-const ORDER_KEYS = ['card_last4', 'created_at', 'event_id', 'expires_at', 'id', 'items', 'paid_at', 'status', 'total_cents', 'user_id'];
+const ORDER_KEYS = ['card_last4', 'created_at', 'discount_cents', 'event_id', 'expires_at', 'fees_cents', 'id', 'items', 'paid_at', 'status', 'subtotal_cents', 'tax_cents', 'total_cents', 'user_id']; // + Addendum B fields
 const remaining = async (eventId: string, ttId: string): Promise<number> =>
   (await api('GET', `/events/${eventId}`)).body.ticket_types.find((t: any) => t.id === ttId).remaining;
 const ledgerRows = (orderId: string) => psql(`select coalesce(string_agg(type||':'||amount_cents, ',' order by seq), '') from ledger where order_id='${orderId}'`);

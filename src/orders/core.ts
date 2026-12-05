@@ -4,9 +4,15 @@
 import type { Sql, Tx } from '../db.ts';
 import { err } from '../errors.ts';
 import { toIso } from '../lib/dto.ts';
+import { releaseFor } from '../promo/core.ts';
+import { claimSeats, nextFreeSeat, releaseSeats, sellSeats } from '../seats/core.ts';
+import { orderTotals, priceUnit } from './pricing.ts';
 
 export const orderDto = (o: any, items: any[]) => ({
-  id: o.id, user_id: o.user_id, event_id: o.event_id, status: o.status, total_cents: Number(o.total_cents),
+  id: o.id, user_id: o.user_id, event_id: o.event_id, status: o.status,
+  // Addendum B (D98): total_cents = subtotal_cents - discount_cents + fees_cents + tax_cents, each a sum over the tickets.
+  subtotal_cents: Number(o.subtotal_cents ?? o.total_cents), discount_cents: Number(o.discount_cents ?? 0),
+  fees_cents: Number(o.fees_cents ?? 0), tax_cents: Number(o.tax_cents ?? 0), total_cents: Number(o.total_cents),
   expires_at: toIso(o.expires_at), card_last4: o.card_last4 ?? null,
   items: items.map((i) => ({ ticket_type_id: i.ticket_type_id, quantity: i.quantity, unit_price_cents: Number(i.unit_price_cents) })),
   created_at: toIso(o.created_at), paid_at: o.paid_at ? toIso(o.paid_at) : null,
@@ -17,6 +23,9 @@ export const ticketDto = (t: any, withCode = true) => ({
   id: t.id, order_id: t.order_id ?? null, event_id: t.event_id, ticket_type_id: t.ticket_type_id,
   holder_email: t.holder_email, holder_name: t.holder_name, ...(withCode ? { code: t.code } : {}),
   status: t.status, checked_in_at: t.checked_in_at ? toIso(t.checked_in_at) : null,
+  seat: t.seat ?? null, transfer_count: Number(t.transfer_count ?? 0),
+  price_paid_cents: Number(t.price_paid_cents ?? t.price_cents ?? 0), fee_cents: Number(t.fee_cents ?? 0),
+  tax_cents: Number(t.tax_cents ?? 0), refunded_cents: Number(t.refunded_cents ?? 0),
 });
 
 export const itemsOf = (q: Sql | Tx, orderId: string) =>
@@ -71,16 +80,22 @@ export async function emitMany(tx: Tx, orgId: string, type: string, datas: unkno
 }
 
 export async function issueTickets(tx: Tx, orderId: string) {
-  return tx`insert into tickets (event_id, ticket_type_id, order_id, order_item_id, unit_no, holder_email, holder_name, price_cents)
-    select o.event_id, oi.ticket_type_id, o.id, oi.id, g, u.email, u.name, oi.unit_price_cents
+  // Amounts were fixed when the order was created (order_items); seats were moved to `sold` by the caller.
+  return tx`insert into tickets (event_id, ticket_type_id, order_id, order_item_id, unit_no, holder_email, holder_name,
+      price_cents, price_paid_cents, fee_cents, tax_cents, seat_id, seat)
+    select o.event_id, oi.ticket_type_id, o.id, oi.id, g, u.email, u.name,
+           oi.unit_price_cents, oi.unit_price_cents - oi.unit_discount_cents, oi.unit_fee_cents, oi.unit_tax_cents, s.id, s.label
       from orders o join order_items oi on oi.order_id = o.id join users u on u.id = o.user_id
       cross join lateral generate_series(1, oi.quantity) g
+      left join lateral (select id, label from seats where order_id = o.id and ticket_type_id = oi.ticket_type_id
+                          order by id offset g - 1 limit 1) s on true
      where o.id = ${orderId}
      order by oi.ticket_type_id, g
     returning *`;
 }
 
-export type Line = { tt: string; n: number; price: number };
+/** One merged order line, priced (D99). `seats`: claimed seat ids for a seated type (n = seats.length). */
+export type Line = { tt: string; n: number; price: number; discount: number; fee: number; tax: number; seats?: number[] };
 
 /**
  * Writes an order for lines already merged, sorted by id and validated against LOCKED ticket type
@@ -88,26 +103,29 @@ export type Line = { tt: string; n: number; price: number };
  * Shared by POST /orders and waitlist promotion (step 06).
  */
 export async function insertOrderLines(tx: Tx, p: { userId: string; event: { id: string; org_id: string }; lines: Line[];
-  source: 'api' | 'waitlist'; key: string | null; holdSeconds: number }) {
-  const total = p.lines.reduce((s, l) => s + l.n * l.price, 0);
-  const free = total === 0;
-  const [o] = free
-    ? await tx`insert into orders (user_id, event_id, org_id, status, total_cents, expires_at, paid_at, source, idempotency_key)
-        values (${p.userId}, ${p.event.id}, ${p.event.org_id}, 'paid', 0, clock_timestamp(), clock_timestamp(), ${p.source}, ${p.key})
-        returning *`
-    : await tx`insert into orders (user_id, event_id, org_id, status, total_cents, expires_at, source, idempotency_key)
-        values (${p.userId}, ${p.event.id}, ${p.event.org_id}, 'pending', ${total},
-                clock_timestamp() + make_interval(secs => ${p.holdSeconds}::float8), ${p.source}, ${p.key})
-        returning *`;
-  const tts = p.lines.map((l) => l.tt), ns = p.lines.map((l) => l.n), ps = p.lines.map((l) => l.price);
-  await tx`insert into order_items (order_id, ticket_type_id, quantity, unit_price_cents)
-    select ${o!.id}, v.tt, v.n, v.p from unnest(${tts}::text[], ${ns}::int[], ${ps}::bigint[]) as v(tt, n, p)`;
+  source: 'api' | 'waitlist'; key: string | null; holdSeconds: number; promoId?: string | null }) {
+  const t = orderTotals(p.lines);
+  const free = t.total === 0; // free only when the WHOLE total is 0: a fee makes a 0-price ticket payable (D100)
+  const [o] = await tx`insert into orders (user_id, event_id, org_id, status, total_cents, subtotal_cents, discount_cents, fees_cents,
+      tax_cents, expires_at, paid_at, source, idempotency_key, promo_code_id)
+    values (${p.userId}, ${p.event.id}, ${p.event.org_id}, ${free ? 'paid' : 'pending'}, ${t.total}, ${t.subtotal}, ${t.discount}, ${t.fees},
+      ${t.tax}, clock_timestamp() + make_interval(secs => ${free ? 0 : p.holdSeconds}::float8),
+      case when ${free} then clock_timestamp() end, ${p.source}, ${p.key}, ${p.promoId ?? null})
+    returning *`;
+  const tts = p.lines.map((l) => l.tt), ns = p.lines.map((l) => l.n);
+  await tx`insert into order_items (order_id, ticket_type_id, quantity, unit_price_cents, unit_discount_cents, unit_fee_cents, unit_tax_cents)
+    select ${o!.id}, v.tt, v.n, v.p, v.d, v.f, v.x
+    from unnest(${tts}::text[], ${ns}::int[], ${p.lines.map((l) => l.price)}::bigint[], ${p.lines.map((l) => l.discount)}::bigint[],
+                ${p.lines.map((l) => l.fee)}::bigint[], ${p.lines.map((l) => l.tax)}::bigint[]) as v(tt, n, p, d, f, x)`;
   const moved = free
     ? await tx`update ticket_types t set sold = t.sold + v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n)
         where t.id = v.id and t.quantity - t.sold - t.held >= v.n returning t.id`
     : await tx`update ticket_types t set held = t.held + v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n)
         where t.id = v.id and t.quantity - t.sold - t.held >= v.n returning t.id`;
   if (moved.length !== p.lines.length) throw err(409, 'sold_out', 'Not enough tickets left'); // belt; the caller checked
+  // Seated lines: claim the exact seats (409 seat_unavailable rolls everything back); a free order sells them at once.
+  for (const l of p.lines) if (l.seats?.length) await claimSeats(tx, o!.id, l.tt, l.seats);
+  if (free && p.lines.some((l) => l.seats?.length)) await sellSeats(tx, o!.id);
   const tickets = free ? await issueTickets(tx, o!.id) : [];
   const items = await itemsOf(tx, o!.id);
   if (free) await emit(tx, p.event.org_id, 'order.paid', { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, false)) }, p.event.id);
@@ -118,10 +136,12 @@ export async function insertOrderLines(tx: Tx, p: { userId: string; event: { id:
 export async function releaseOrderLocked(tx: Tx, o: any, status: 'expired' | 'cancelled') {
   const [row] = await tx`update orders set status = ${status}, updated_at = clock_timestamp()
     where id = ${o.id} and status = 'pending' returning *`;
+  if (row) await releaseFor(tx, [row as any]); // an expired/cancelled order gives its promo redemption back (refunds never do)
   const items = await itemsOf(tx, o.id);
   const ids = items.map((i) => i.ticket_type_id), ns = items.map((i) => i.quantity);
   await lockTypes(tx, ids);
   await tx`update ticket_types t set held = greatest(t.held - v.n, 0) from unnest(${ids}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
+  await releaseSeats(tx, [o.id]); // held seats are available again before the waitlist is served
   for (const id of ids) await promote(tx, id);
   return { order: row!, items };
 }
@@ -136,18 +156,22 @@ export const holds = { seconds: 600 };
  * A promoted order that later expires or is cancelled releases through releaseOrderLocked -> promote again.
  */
 export async function promote(tx: Tx, ttId: string): Promise<void> {
-  const [ev] = await tx`select e.id, e.org_id, e.status, clock_timestamp() >= e.starts_at as started
+  const [ev] = await tx`select e.id, e.org_id, e.status, e.tax_rate_bps, clock_timestamp() >= e.starts_at as started
     from events e join ticket_types t on t.event_id = e.id where t.id = ${ttId}`;
   if (!ev || ev.status !== 'published' || ev.started) return; // no promotions after start or cancel
   for (;;) {
-    const [tt] = await tx`select price_cents, quantity - sold - held as rem,
+    const [tt] = await tx`select price_cents, fee_cents, seated, quantity - sold - held as rem,
         (sales_start is null or clock_timestamp() >= sales_start) and (sales_end is null or clock_timestamp() < sales_end) as open
       from ticket_types where id = ${ttId}`;
     if (!tt || tt.rem <= 0 || !tt.open) return;
     const [w] = await tx`delete from waitlist_entries
       where id = (select id from waitlist_entries where ticket_type_id = ${ttId} order by seq limit 1) returning user_id`;
     if (!w) return; // nobody waiting: the unit is back on public sale
-    const r = await insertOrderLines(tx, { userId: w.user_id, event: ev as any, lines: [{ tt: ttId, n: 1, price: Number(tt.price_cents) }],
+    // A freed seat goes to the head of the line as a pending order for that seat (D106). Priced now, never with a promo (D100).
+    const seat = tt.seated ? await nextFreeSeat(tx, ttId) : null;
+    if (tt.seated && !seat) return; // counters say a unit is free but no seat row is: never promote without a seat
+    const r = await insertOrderLines(tx, { userId: w.user_id, event: ev as any,
+      lines: [{ tt: ttId, n: 1, ...priceUnit(tt as any, Number(ev.tax_rate_bps), null), ...(seat ? { seats: [seat.id] } : {}) }],
       source: 'waitlist', key: null, holdSeconds: holds.seconds });
     await emit(tx, ev.org_id, 'waitlist.promoted', { order: orderDto(r.order, r.items), ticket_type_id: ttId }, ev.id);
   }
@@ -179,12 +203,15 @@ export async function expireDue(sql: Sql, eventId: string | null, limit = 500): 
           order by id limit ${limit} for update skip locked`;
     if (!os.length) return 0;
     const ids = os.map((o) => o.id as string);
-    await tx`update orders set status = 'expired', updated_at = clock_timestamp() where id = any(${ids}::text[])`;
+    const expired = await tx`update orders set status = 'expired', updated_at = clock_timestamp() where id = any(${ids}::text[])
+      returning promo_code_id`;
+    await releaseFor(tx, expired as any[]); // promo rows (id asc) before ticket types: the global lock order
     const per = await tx`select ticket_type_id as id, sum(quantity)::int as n from order_items
       where order_id = any(${ids}::text[]) group by 1 order by 1`;
     await lockTypes(tx, per.map((p) => p.id));
     await tx`update ticket_types t set held = greatest(t.held - v.n, 0)
       from unnest(${per.map((p) => p.id)}::text[], ${per.map((p) => p.n)}::int[]) as v(id, n) where t.id = v.id`;
+    await releaseSeats(tx, ids);
     for (const p of per) await promote(tx, p.id);
     return ids.length;
   });

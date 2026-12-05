@@ -39,7 +39,7 @@ export async function filePart(req: FastifyRequest, max: number): Promise<Buffer
 
 const attendeeDto = (t: any) => ({
   id: t.id, order_id: t.order_id ?? null, ticket_type_id: t.ticket_type_id, ticket_type: t.ticket_type,
-  holder_email: t.holder_email, holder_name: t.holder_name, code: t.code, status: t.status,
+  holder_email: t.holder_email, holder_name: t.holder_name, seat: t.seat ?? null, code: t.code, status: t.status,
   checked_in_at: t.checked_in_at ? toIso(t.checked_in_at) : null, created_at: toIso(t.created_at),
 });
 
@@ -83,13 +83,13 @@ export function attendeeRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx)
   app.get(`${base}/attendees.csv`, member, async (req, reply) => {
     const ev = await orgEvent(sql, req);
     async function* lines() {
-      yield 'ticket_id,email,name,ticket_type,status,checked_in_at\n';
+      yield 'ticket_id,email,name,ticket_type,seat,status,checked_in_at\n'; // Addendum B: seat after ticket_type
       for (let last = 0; ;) { // keyset chunks: no connection held while the client reads
-        const page = await sql`select t.seq, t.id, t.holder_email, t.holder_name, tt.name as tt_name, t.status, t.checked_in_at
+        const page = await sql`select t.seq, t.id, t.holder_email, t.holder_name, tt.name as tt_name, t.seat, t.status, t.checked_in_at
           from tickets t join ticket_types tt on tt.id = t.ticket_type_id where t.event_id = ${ev.id} and t.seq > ${last}
           order by t.seq limit 1000`;
         if (!page.length) return;
-        yield page.map((r) => csvRow([r.id, r.holder_email, r.holder_name, r.tt_name, r.status, r.checked_in_at ? toIso(r.checked_in_at) : ''])).join('');
+        yield page.map((r) => csvRow([r.id, r.holder_email, r.holder_name, r.tt_name, r.seat ?? '', r.status, r.checked_in_at ? toIso(r.checked_in_at) : ''])).join('');
         last = Number(page[page.length - 1]!.seq);
       }
     }
@@ -125,10 +125,12 @@ export function attendeeRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx)
     return withTx(sql, async (tx) => {
       const [e] = await tx`select status from events where id = ${ev.id} for share`;
       if (e!.status === 'cancelled') throw err(409, 'event_cancelled', 'Event is cancelled');
-      const tts = await tx`select id, seq, name, quantity - sold - held as rem from ticket_types where event_id = ${ev.id} order by seq`;
+      const tts = await tx`select id, seq, name, seated, quantity - sold - held as rem from ticket_types where event_id = ${ev.id} order by seq`;
       const byName = new Map<string, any>();
       for (const t of tts) if (!byName.has(t.name.trim())) byName.set(t.name.trim(), t); // duplicate names: oldest type
-      const ok = valid.filter((v) => byName.has(v.tt) || !errors.push({ row: v.row, reason: 'unknown ticket_type' }));
+      // Imports can't pick a seat, so rows for a seated ticket type are invalid (Addendum B).
+      const ok = valid.filter((v) => (byName.has(v.tt) && !byName.get(v.tt).seated)
+        || !errors.push({ row: v.row, reason: byName.has(v.tt) ? 'seated ticket type' : 'unknown ticket_type' }));
       const need = new Map<string, number>();
       for (const v of ok) { const id = byName.get(v.tt).id; need.set(id, (need.get(id) ?? 0) + 1); }
       const ids = [...need.keys()].sort();

@@ -29,7 +29,7 @@ test('T07-09 attendee list: every status incl. void, oldest first, buyer name vs
   assert.equal(r.body.next_cursor, null);
   assert.equal(r.body.items.length, 5);
   assert.deepEqual(r.body.items.slice(0, 3).map((x: any) => x.id), paid.tickets.map((x: any) => x.id), 'oldest first, purchases then imports');
-  const keys = ['checked_in_at', 'code', 'created_at', 'holder_email', 'holder_name', 'id', 'order_id', 'status', 'ticket_type', 'ticket_type_id'];
+  const keys = ['checked_in_at', 'code', 'created_at', 'holder_email', 'holder_name', 'id', 'order_id', 'seat', 'status', 'ticket_type', 'ticket_type_id'];
   for (const it of r.body.items) assert.deepEqual(Object.keys(it).sort(), keys);
   const [a, v, , c1, c2] = r.body.items;
   assert.equal(a.holder_name, 'Buyer Person');

@@ -5,7 +5,7 @@ import {
   api, createEvent, createTicketType, expectError, expectStatus, psql, publishedEvent, setupTenant,
 } from './helpers.ts';
 
-const TT_KEYS = ['created_at', 'event_id', 'id', 'max_per_order', 'name', 'price_cents', 'quantity', 'remaining', 'sales_end', 'sales_start'];
+const TT_KEYS = ['created_at', 'event_id', 'fee_cents', 'id', 'max_per_order', 'name', 'price_cents', 'quantity', 'remaining', 'sales_end', 'sales_start', 'seated']; // + Addendum B fields
 type Tenant = Awaited<ReturnType<typeof setupTenant>>;
 
 const ttPath = (t: Tenant, ev: string, tt = '') => `/orgs/${t.org.id}/events/${ev}/ticket-types${tt ? `/${tt}` : ''}`;

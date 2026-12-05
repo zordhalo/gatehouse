@@ -14,6 +14,7 @@ import { localToUtc, validTimeZone } from '../lib/time.ts';
 import { promote, sweepEvent } from '../orders/core.ts';
 import { cancelEvent } from './cancel.ts';
 import { orgEvent, orgTeam } from './load.ts';
+import { createSeats, parseSeatLabels } from '../seats/core.ts';
 import { eventDto, ticketTypeDto } from './dto.ts';
 
 const SLUG = /^[a-z0-9-]{3,40}$/;
@@ -45,14 +46,15 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     if (teamId !== null && !req.scope!.all && !req.scope!.covered.includes(teamId)) throw forbidden();
     const t = title(b, 'title')!;
     const description = str(b, 'description', { min: 0, max: 5000, optional: true }) ?? '';
+    const taxBps = int(b, 'tax_rate_bps', { min: 0, max: 2500, optional: true }) ?? 0;
     const tz = validTimeZone(b.timezone);
     if (!tz) throw validation('Unknown time zone');
     const sl = str(b, 'starts_at_local', { max: 19 })!;
     const el = str(b, 'ends_at_local', { max: 19 })!;
     const s = conv(sl, tz), e = conv(el, tz);
     if (e <= s) throw validation('ends_at must be after starts_at');
-    const [row] = await sql`insert into events (org_id, team_id, title, description, timezone, starts_local, ends_local, starts_at, ends_at)
-      values (${req.org!.id}, ${teamId}, ${t}, ${description}, ${tz}, ${sl}, ${el}, ${new Date(s)}, ${new Date(e)}) returning *`;
+    const [row] = await sql`insert into events (org_id, team_id, title, description, timezone, starts_local, ends_local, starts_at, ends_at, tax_rate_bps)
+      values (${req.org!.id}, ${teamId}, ${t}, ${description}, ${tz}, ${sl}, ${el}, ${new Date(s)}, ${new Date(e)}, ${taxBps}) returning *`;
     return reply.code(201).send({ event: eventDto(row) });
   });
 
@@ -82,6 +84,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     if (moving && !mayMove(loaded.team_id)) throw forbidden();
     const t = title(b, 'title', true);
     const description = str(b, 'description', { min: 0, max: 5000, optional: true });
+    const taxBps = int(b, 'tax_rate_bps', { min: 0, max: 2500, optional: true }); // never changes existing orders (D98)
     if (b.timezone !== undefined && !validTimeZone(b.timezone)) throw validation('Unknown time zone');
     const slIn = str(b, 'starts_at_local', { max: 19, optional: true });
     const elIn = str(b, 'ends_at_local', { max: 19, optional: true });
@@ -93,6 +96,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
       if (moving && ev.team_id !== newTeam) changes.team_id = newTeam;
       if (t !== undefined) changes.title = t;
       if (description !== undefined) changes.description = description;
+      if (taxBps !== undefined) changes.tax_rate_bps = taxBps;
       if (b.timezone !== undefined || slIn !== undefined || elIn !== undefined) {
         const tz = (b.timezone as string | undefined) ?? ev.timezone;
         const sl = slIn ?? ev.starts_local, el = elIn ?? ev.ends_local;
@@ -141,7 +145,9 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     return {
       name: title(b, 'name', partial),
       price_cents: int(b, 'price_cents', { min: 0, max: 100_000_000, optional: partial }),
-      quantity: int(b, 'quantity', { min: 1, max: 1_000_000, optional: partial }),
+      fee_cents: int(b, 'fee_cents', { min: 0, max: 100_000_000, optional: true }),
+      // A seated type sends `seats` instead of `quantity` (exactly one of them on create).
+      quantity: b.seats !== undefined && !partial ? undefined : int(b, 'quantity', { min: 1, max: 1_000_000, optional: partial }),
       max_per_order: int(b, 'max_per_order', { min: 1, max: 1000, optional: true }),
       sales_start: instant(b, 'sales_start', { optional: true, nullable: true }),
       sales_end: instant(b, 'sales_end', { optional: true, nullable: true }),
@@ -153,14 +159,20 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
 
   app.post('/api/orgs/:orgId/events/:eventId/ticket-types', member, async (req, reply) => {
     const { id } = await loadEvent(req);
-    const f = ttFields(bodyObject(req.body), false);
+    const b = bodyObject(req.body);
+    if (b.seats !== undefined && b.quantity !== undefined) throw validation('Send either seats or quantity, not both');
+    const labels = b.seats !== undefined ? parseSeatLabels(b.seats) : null; // 1..5000 labels, unique ignoring case
+    const f = ttFields(b, false);
     window(f.sales_start ?? null, f.sales_end ?? null);
+    const quantity = labels ? labels.length : f.quantity!;
     const row = await sql.begin(async (tx) => {
       const ev = await lockEvent(tx, id, 'share'); // concurrent creates don't block each other
       if (ev.status === 'cancelled') throw cancelled();
-      const [r] = await tx`insert into ticket_types (event_id, name, price_cents, quantity, max_per_order, sales_start, sales_end)
-        values (${id}, ${f.name!}, ${f.price_cents!}, ${f.quantity!}, ${f.max_per_order ?? 10}, ${f.sales_start ?? null}, ${f.sales_end ?? null})
+      const [r] = await tx`insert into ticket_types (event_id, name, price_cents, fee_cents, quantity, seated, max_per_order, sales_start, sales_end)
+        values (${id}, ${f.name!}, ${f.price_cents!}, ${f.fee_cents ?? 0}, ${quantity}, ${labels !== null}, ${f.max_per_order ?? 10},
+                ${f.sales_start ?? null}, ${f.sales_end ?? null})
         returning *`;
+      if (labels) await createSeats(tx, r!.id, labels);
       return r!;
     });
     return reply.code(201).send({ ticket_type: ticketTypeDto(row) });
@@ -170,12 +182,16 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     const { id } = await loadEvent(req);
     const ttId = (req.params as any).ttId as string;
     if (!ID_RE.test(ttId) || !(await sql`select 1 from ticket_types where id = ${ttId} and event_id = ${id}`).length) throw notFound();
-    const f = ttFields(bodyObject(req.body), true);
+    const b = bodyObject(req.body);
+    // Seats are fixed at creation: `seats` is never patchable, and neither is `quantity` on a seated type (400).
+    const [cur] = await sql`select seated from ticket_types where id = ${ttId}`;
+    if (b.seats !== undefined || (cur!.seated && b.quantity !== undefined)) throw validation('Seats can\'t be changed after creation');
+    const f = ttFields(b, true);
     const row = await sql.begin(async (tx) => {
       const ev = await lockEvent(tx, id, 'share');
       const [t] = await tx`select * from ticket_types where id = ${ttId} for update`;
       const changes: Record<string, unknown> = {};
-      for (const k of ['name', 'price_cents', 'quantity', 'max_per_order', 'sales_start', 'sales_end'] as const)
+      for (const k of ['name', 'price_cents', 'fee_cents', 'quantity', 'max_per_order', 'sales_start', 'sales_end'] as const)
         if (f[k] !== undefined) changes[k] = f[k];
       window(f.sales_start !== undefined ? f.sales_start : t!.sales_start, f.sales_end !== undefined ? f.sales_end : t!.sales_end);
       if (ev.status === 'cancelled') throw cancelled();

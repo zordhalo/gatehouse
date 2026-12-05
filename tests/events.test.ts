@@ -6,7 +6,7 @@ import {
   api, createEvent, createTicketType, expectError, expectStatus, listAll, psql, publishedEvent, setupTenant,
 } from './helpers.ts';
 
-const EVENT_KEYS = ['cover_url', 'created_at', 'description', 'ends_at', 'ends_at_local', 'id', 'org_id', 'starts_at', 'starts_at_local', 'status', 'team_id', 'timezone', 'title', 'updated_at']; // team_id: Addendum A
+const EVENT_KEYS = ['cover_url', 'created_at', 'description', 'ends_at', 'ends_at_local', 'id', 'org_id', 'starts_at', 'starts_at_local', 'status', 'tax_rate_bps', 'team_id', 'timezone', 'title', 'updated_at']; // + Addendum B fields // team_id: Addendum A
 const NO_EVT = `evt_${'0'.repeat(32)}`;
 const BASE_BODY = { title: 'Gala', description: 'desc', timezone: 'America/Toronto', starts_at_local: '2027-06-01T10:00', ends_at_local: '2027-06-01T12:00' };
 

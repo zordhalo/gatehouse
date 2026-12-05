@@ -91,10 +91,10 @@ test('T07-51 5 exports while 20 check-ins run: every export parses and has every
     expectStatus(r, 200);
     const rows = parseCsv(r.text);
     assert.equal(rows.length - 1, 20, 'row count equals ticket count');
-    for (const row of rows) assert.equal(row.length, 6, `incomplete row: ${JSON.stringify(row)}`);
-    for (const row of rows.slice(1)) assert.ok(['valid', 'checked_in'].includes(row[4]!), row[4]);
+    for (const row of rows) assert.equal(row.length, 7, `incomplete row: ${JSON.stringify(row)}`);
+    for (const row of rows.slice(1)) assert.ok(['valid', 'checked_in'].includes(row[5]!), row[5]);
   }
   const final = parseCsv((await exportCsv(f.t.owner.token, f.t.org.id, f.event.id)).text).slice(1);
-  assert.ok(final.every((row) => row[4] === 'checked_in' && /Z$/.test(row[5]!)));
+  assert.ok(final.every((row) => row[5] === 'checked_in' && /Z$/.test(row[6]!)));
   clean(f.t.org.id);
 });

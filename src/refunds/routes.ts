@@ -11,6 +11,7 @@ import { bodyObject } from '../http/validate.ts';
 import { toIso } from '../lib/dto.ts';
 import { ID_RE } from '../lib/ids.ts';
 import { emit, itemsOf, lockTypes, orderDto, promote } from '../orders/core.ts';
+import { freeTicketSeats } from '../seats/core.ts';
 
 const KEY_RE = /^[\x20-\x7E]{1,255}$/;
 
@@ -62,24 +63,28 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
       if (o!.status !== 'paid' && o!.status !== 'partially_refunded') throw err(409, 'invalid_order_state', 'Order cannot be refunded');
       const found = ids.every((id) => ID_RE.test(id)) ? await tx`select id, order_id from tickets where id = any(${ids}::text[])` : [];
       if (found.length !== ids.length || found.some((t) => t.order_id !== orderId)) throw validation('Every ticket must belong to this order');
-      const ts = await tx`select id, status, price_cents, ticket_type_id from tickets where id = any(${ids}::text[]) order by id for update`;
+      const ts = await tx`select id, status, price_paid_cents, tax_cents, ticket_type_id from tickets where id = any(${ids}::text[]) order by id for update`;
       if (ts.some((t) => t.status === 'void')) throw err(409, 'already_refunded', 'Ticket is already refunded');
       if (ts.some((t) => t.status === 'checked_in')) throw err(409, 'ticket_checked_in', 'Ticket is already checked in');
 
-      const amount = ts.reduce((s, t) => s + Number(t.price_cents), 0);
+      // A refund returns each ticket's price_paid + tax; fees are kept (D101). Event cancel (cancel.ts) also returns fees.
+      const amount = ts.reduce((s, t) => s + Number(t.price_paid_cents) + Number(t.tax_cents), 0);
+      const tax = ts.reduce((s, t) => s + Number(t.tax_cents), 0);
       const [refund] = await tx`insert into refunds (order_id, org_id, amount_cents) values (${orderId}, ${orgId}, ${amount}) returning *`;
-      const voided = await tx`update tickets set status = 'void', voided_at = clock_timestamp(), void_reason = 'refund', refund_id = ${refund!.id}
+      const voided = await tx`update tickets set status = 'void', voided_at = clock_timestamp(), void_reason = 'refund', refund_id = ${refund!.id},
+          refunded_cents = price_paid_cents + tax_cents
         where id = any(${ids}::text[]) and status = 'valid' returning id`;
       if (voided.length !== ids.length) throw new Error('refund: ticket changed under lock'); // unreachable: rows are locked
       // Every refund of a priced order is one ledger entry, even at 0 cents; free orders never touch the ledger.
       if (Number(o!.total_cents) > 0) {
-        await tx`insert into ledger (org_id, order_id, type, amount_cents, refund_id, reason)
-          values (${orgId}, ${orderId}, 'refund', ${amount}, ${refund!.id}, 'refund')`;
+        await tx`insert into ledger (org_id, order_id, type, amount_cents, fee_cents, tax_cents, refund_id, reason)
+          values (${orgId}, ${orderId}, 'refund', ${amount}, 0, ${tax}, ${refund!.id}, 'refund')`;
       }
       const per = new Map<string, number>();
       for (const t of ts) per.set(t.ticket_type_id, (per.get(t.ticket_type_id) ?? 0) + 1);
       const tts = [...per.keys()].sort(), ns = tts.map((id) => per.get(id)!);
       await tx`update ticket_types t set sold = t.sold - v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
+      await freeTicketSeats(tx, ids); // refunded seats are available again, unless the waitlist takes them first
       for (const id of tts) await promote(tx, id);
       const [ord] = await tx`update orders set updated_at = clock_timestamp(),
           status = case when exists (select 1 from tickets where order_id = ${orderId} and status <> 'void') then 'partially_refunded' else 'refunded' end
@@ -103,17 +108,22 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     const [rows, s] = await sql.begin('isolation level repeatable read read only', async (tx) => Promise.all(s0.owner ? [
       tx`select * from ledger where org_id = ${orgId} and seq > ${after} order by seq limit ${limit + 1}`,
       tx`select coalesce(sum(amount_cents) filter (where type = 'payment'), 0)::bigint as gross,
-                coalesce(sum(amount_cents) filter (where type = 'refund'), 0)::bigint as refunded
+                coalesce(sum(amount_cents) filter (where type = 'refund'), 0)::bigint as refunded,
+                coalesce(sum(case when type = 'payment' then fee_cents else -fee_cents end), 0)::bigint as fees,
+                coalesce(sum(case when type = 'payment' then tax_cents else -tax_cents end), 0)::bigint as tax
            from ledger where org_id = ${orgId}`,
     ] : [
       tx`select l.* from ledger l join orders o on o.id = l.order_id join events e on e.id = o.event_id
           where l.org_id = ${orgId} and l.seq > ${after} and e.team_id = any(${s0.led}::text[]) order by l.seq limit ${limit + 1}`,
       tx`select coalesce(sum(l.amount_cents) filter (where l.type = 'payment'), 0)::bigint as gross,
-                coalesce(sum(l.amount_cents) filter (where l.type = 'refund'), 0)::bigint as refunded
+                coalesce(sum(l.amount_cents) filter (where l.type = 'refund'), 0)::bigint as refunded,
+                coalesce(sum(case when l.type = 'payment' then l.fee_cents else -l.fee_cents end), 0)::bigint as fees,
+                coalesce(sum(case when l.type = 'payment' then l.tax_cents else -l.tax_cents end), 0)::bigint as tax
            from ledger l join orders o on o.id = l.order_id join events e on e.id = o.event_id
           where l.org_id = ${orgId} and e.team_id = any(${s0.led}::text[])`,
     ]));
     const gross = Number(s[0]!.gross), refunded = Number(s[0]!.refunded);
-    return { ...toPage(rows as any[], limit, pc, ledgerDto), summary: { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded } };
+    return { ...toPage(rows as any[], limit, pc, ledgerDto), summary: { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded,
+      fees_cents: Number(s[0]!.fees), tax_cents: Number(s[0]!.tax) } };
   });
 }

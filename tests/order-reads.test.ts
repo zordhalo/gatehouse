@@ -7,8 +7,8 @@ import {
 } from './helpers.ts';
 
 const line = (ttId: string, quantity = 1) => [{ ticket_type_id: ttId, quantity }];
-const ORDER_KEYS = ['card_last4', 'created_at', 'event_id', 'expires_at', 'id', 'items', 'paid_at', 'status', 'total_cents', 'user_id'];
-const TICKET_KEYS = ['checked_in_at', 'code', 'event_id', 'holder_email', 'holder_name', 'id', 'order_id', 'status', 'ticket_type_id'];
+const ORDER_KEYS = ['card_last4', 'created_at', 'discount_cents', 'event_id', 'expires_at', 'fees_cents', 'id', 'items', 'paid_at', 'status', 'subtotal_cents', 'tax_cents', 'total_cents', 'user_id']; // + Addendum B fields
+const TICKET_KEYS = ['checked_in_at', 'code', 'event_id', 'fee_cents', 'holder_email', 'holder_name', 'id', 'order_id', 'price_paid_cents', 'refunded_cents', 'seat', 'status', 'tax_cents', 'ticket_type_id', 'transfer_count']; // + Addendum B fields
 
 async function fixture(tt: Record<string, unknown> = {}) {
   const t = await setupTenant();

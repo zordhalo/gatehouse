@@ -46,12 +46,12 @@ test('T07-28 export basics: header, every ticket in every status, headers, check
   assert.equal(list.length, 5);
   rows.slice(1).forEach((row, i) => {
     const a = list[i];
-    assert.equal(row.length, 6);
-    assert.deepEqual(row.slice(0, 5), [a.id, a.holder_email, a.holder_name, a.ticket_type, a.status].map(neutral));
-    assert.equal(row[5], a.checked_in_at ?? '', 'checked_in_at empty or the API timestamp');
-    if (row[5]) assert.match(row[5], /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+    assert.equal(row.length, 7); // + seat column (Addendum B)
+    assert.deepEqual(row.slice(0, 6), [a.id, a.holder_email, a.holder_name, a.ticket_type, a.seat ?? '', a.status].map(neutral));
+    assert.equal(row[6], a.checked_in_at ?? '', 'checked_in_at empty or the API timestamp');
+    if (row[6]) assert.match(row[6], /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
   });
-  assert.deepEqual(rows.slice(1).map((x) => x[4]), ['checked_in', 'valid', 'void', 'valid', 'valid']);
+  assert.deepEqual(rows.slice(1).map((x) => x[5]), ['checked_in', 'valid', 'void', 'valid', 'valid']);
 });
 
 test('T07-29 formula injection: no cell of any row begins with = + - @ TAB CR; user cells get a single quote prefix', async () => {
@@ -110,7 +110,7 @@ test('T07-30 escaping round trip through an independent RFC 4180 parser', async 
   assert.equal(parsed.length - 1, list.length);
   parsed.slice(1).forEach((row, i) => {
     const a = list[i];
-    assert.equal(row.length, 6, `row ${i} column count`);
+    assert.equal(row.length, 7, `row ${i} column count`);
     assert.equal(row[0], a.id);
     assert.equal(row[1], a.holder_email);
     assert.equal(row[2], a.holder_name, `name round trip: ${JSON.stringify(a.holder_name)}`);
@@ -156,5 +156,5 @@ test('T07-32 export access matrix; a cancelled event still exports its void tick
   expectStatus(r, 200);
   const rows = parseCsv(r.text).slice(1);
   assert.deepEqual(rows.map((x) => x[0]).sort(), paid.tickets.map((x: any) => x.id).sort());
-  assert.ok(rows.every((x) => x[4] === 'void'));
+  assert.ok(rows.every((x) => x[5] === 'void'));
 });

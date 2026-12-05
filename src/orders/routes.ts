@@ -7,6 +7,9 @@ import { err, forbidden, notFound, validation } from '../errors.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject } from '../http/validate.ts';
 import { ID_RE } from '../lib/ids.ts';
+import { assertApplies, lockPromo, normCode, redeem } from '../promo/core.ts';
+import { parseSeatLabels, resolveSeats, sellSeats } from '../seats/core.ts';
+import { priceUnit } from './pricing.ts';
 import { canSeeEvent, loadScope, visibleSql } from '../teams/scope.ts';
 import {
   emit, expireOrder, insertOrderLines, issueTickets, itemsFor, itemsOf, lockTypes, orderDto, releaseOrderLocked, sweepEvent,
@@ -18,19 +21,32 @@ const CARD_OK = '4242424242424242';
 const CARD_DECLINED = '4000000000000002';
 const badState = () => err(409, 'invalid_order_state', 'Order is not pending');
 
-/** items -> merged { ttId: qty }, or 400. */
-function parseItems(body: unknown): Map<string, number> {
+type Want = { n: number; seats?: string[] }; // seats: labels as sent (seated types); n = seats.length
+
+/** items -> merged { ttId: {n, seats?} }, or 400. A line sends `quantity` OR `seats` (Addendum B), never both. */
+function parseItems(body: unknown): Map<string, Want> {
   const b = bodyObject(body);
   const items = b.items;
   if (!Array.isArray(items) || items.length < 1 || items.length > 50) throw validation('items must be a list of 1 to 50 lines');
-  const merged = new Map<string, number>();
+  const merged = new Map<string, Want>();
   for (const it of items) {
     if (typeof it !== 'object' || it === null || Array.isArray(it)) throw validation('Invalid item');
-    const { ticket_type_id: id, quantity: n } = it as Record<string, unknown>;
+    const { ticket_type_id: id, quantity: n, seats } = it as Record<string, unknown>;
     if (typeof id !== 'string' || id.length > 64) throw validation('Invalid ticket_type_id');
+    const prev = merged.get(id);
+    if (seats !== undefined) {
+      if (n !== undefined) throw validation('Send seats or quantity, not both');
+      const labels = parseSeatLabels(seats).map((l) => l.toUpperCase());
+      if (prev && !prev.seats) throw validation('Send seats or quantity, not both');
+      const all = [...(prev?.seats ?? []), ...labels];
+      if (new Set(all).size !== all.length) throw validation('The same seat appears twice'); // 400, D105
+      merged.set(id, { n: all.length, seats: all });
+      continue;
+    }
     // Any positive integer: a quantity over the limit is max_per_order_exceeded (the type decides), not a 400.
     if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1) throw validation('Invalid quantity');
-    merged.set(id, (merged.get(id) ?? 0) + n);
+    if (prev?.seats) throw validation('Send seats or quantity, not both');
+    merged.set(id, { n: (prev?.n ?? 0) + n });
   }
   return merged;
 }
@@ -45,12 +61,22 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
     const key = req.headers['idempotency-key'];
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw validation('Idempotency-Key header must be 1 to 255 printable ASCII characters');
     const merged = parseItems(req.body);
+    const code = normCode(bodyObject(req.body).promo_code); // null = no code; malformed -> 400 invalid_promo_code
     const ids = [...merged.keys()].sort();
     // Unknown, foreign and malformed ticket types all get the same 400 (no existence oracle).
     const own = ids.every((id) => ID_RE.test(id))
-      ? await sql`select id from ticket_types where event_id = ${eventId} and id = any(${ids}::text[])` : [];
+      ? await sql`select id, seated from ticket_types where event_id = ${eventId} and id = any(${ids}::text[])` : [];
     if (own.length !== ids.length) throw validation('Unknown ticket type for this event');
-    const hash = createHash('sha256').update(JSON.stringify({ v: 1, e: eventId, i: ids.map((id) => [id, merged.get(id)]) })).digest();
+    // Seated types take seats, unseated types take quantity (400); labels resolve before any lock (seats are immutable).
+    const seatIds = new Map<string, number[]>();
+    for (const t of own) {
+      const w = merged.get(t.id)!;
+      if (t.seated !== !!w.seats) throw validation(t.seated ? 'Send seats for a seated ticket type' : 'This ticket type has no seats');
+      if (w.seats) seatIds.set(t.id, (await resolveSeats(sql, t.id, w.seats)).map((x) => x.id)); // unknown label -> 400
+    }
+    // Hash (D103): unseated lines keep the old [id, qty] encoding and no promo means no `p`, so existing keys stay valid.
+    const enc = ids.map((id) => { const w = merged.get(id)!; return w.seats ? [id, [...w.seats].sort()] : [id, w.n]; });
+    const hash = createHash('sha256').update(JSON.stringify(code ? { v: 1, e: eventId, i: enc, p: code } : { v: 1, e: eventId, i: enc })).digest();
     await sweepEvent(sql, eventId); // release overdue holds first, outside the transaction
     const uid = req.user!.id;
 
@@ -64,16 +90,27 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
         if (!k || !Buffer.from(k.request_hash).equals(hash)) throw err(409, 'idempotency_conflict', 'Idempotency-Key was used with a different request');
         return { status: k.response_status as number, text: k.response_body as string };
       }
-      const [ev] = await tx`select id, org_id, status, clock_timestamp() >= starts_at as started from events where id = ${eventId} for share`;
+      const [ev] = await tx`select id, org_id, status, tax_rate_bps, clock_timestamp() >= starts_at as started from events where id = ${eventId} for share`;
       if (!ev || ev.status !== 'published') throw notFound();
-      const tts = await tx`select id, price_cents, quantity, sold, held, max_per_order,
+      // Lock order: idempotency -> event -> (new order) -> promo -> ticket types (D102). Invalid code is a 400.
+      const promo = code ? await lockPromo(tx, eventId, code) : null;
+      if (promo) assertApplies(promo, ids);
+      const tts = await tx`select id, price_cents, fee_cents, seated, quantity, sold, held, max_per_order,
           (sales_start is null or clock_timestamp() >= sales_start) and (sales_end is null or clock_timestamp() < sales_end) as in_window
         from ticket_types where id = any(${ids}::text[]) order by id for update`;
-      for (const t of tts) if (merged.get(t.id)! > t.max_per_order) throw err(400, 'max_per_order_exceeded', `At most ${t.max_per_order} per order`);
+      const n = (id: string) => merged.get(id)!.n; // seats count toward max_per_order
+      for (const t of tts) if (n(t.id) > t.max_per_order) throw err(400, 'max_per_order_exceeded', `At most ${t.max_per_order} per order`);
       if (ev.started || tts.some((t) => !t.in_window)) throw err(409, 'sales_closed', 'Sales are closed');
-      if (tts.some((t) => t.quantity - t.sold - t.held < merged.get(t.id)!)) throw err(409, 'sold_out', 'Not enough tickets left');
-      const lines: Line[] = tts.map((t) => ({ tt: t.id, n: merged.get(t.id)!, price: t.price_cents }));
-      const r = await insertOrderLines(tx, { userId: uid, event: ev as any, lines, source: 'api', key, holdSeconds: cfg.orderHoldSeconds });
+      if (promo) await redeem(tx, promo, uid); // 409 already_used, then 409 exhausted; rolled back if anything below fails
+      // Seated lines skip this: an unavailable seat is seat_unavailable (claimed in insertOrderLines), not sold_out.
+      if (tts.some((t) => !t.seated && t.quantity - t.sold - t.held < n(t.id))) throw err(409, 'sold_out', 'Not enough tickets left');
+      const lines: Line[] = tts.map((t) => {
+        const eligible = promo && (!promo.ttIds.length || promo.ttIds.includes(t.id));
+        const d = eligible ? { type: promo!.discount_type, value: promo!.discount_value } : null;
+        return { tt: t.id, n: n(t.id), ...priceUnit(t as any, Number(ev.tax_rate_bps), d), ...(seatIds.has(t.id) ? { seats: seatIds.get(t.id) } : {}) };
+      });
+      const r = await insertOrderLines(tx, { userId: uid, event: ev as any, lines, source: 'api', key, holdSeconds: cfg.orderHoldSeconds,
+        promoId: promo?.id ?? null });
       const text = JSON.stringify({ order: orderDto(r.order, r.items), tickets: r.tickets.map((t) => ticketDto(t)) });
       // LAST statement: only successful responses are stored, so a failure never uses up its key.
       await tx`update idempotency_keys set response_status = 201, response_body = ${text}
@@ -117,8 +154,11 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
       await lockTypes(tx, ids);
       await tx`update ticket_types t set held = t.held - v.n, sold = t.sold + v.n
         from unnest(${ids}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
+      await sellSeats(tx, o.id); // held seats -> sold (no-op for unseated orders); issueTickets puts one ticket on each
       const tickets = await issueTickets(tx, o.id);
-      await tx`insert into ledger (org_id, order_id, type, amount_cents, reason) values (${o.org_id}, ${o.id}, 'payment', ${paid!.total_cents}, 'purchase')`;
+      // Payment = the order total; its fee and tax parts are recorded for the ledger summary (D101).
+      await tx`insert into ledger (org_id, order_id, type, amount_cents, fee_cents, tax_cents, reason)
+        values (${o.org_id}, ${o.id}, 'payment', ${paid!.total_cents}, ${paid!.fees_cents}, ${paid!.tax_cents}, 'purchase')`;
       const order = orderDto(paid, items);
       await emit(tx, o.org_id, 'order.paid', { order, tickets: tickets.map((t) => ticketDto(t, false)) }, o.event_id);
       return { ok: { order, tickets: tickets.map((t) => ticketDto(t)) } };
@@ -142,13 +182,16 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
   });
 
   app.get('/api/orders/:orderId', auth, async (req) => {
-    let { o } = await orderAccess(req);
+    let { o, who } = await orderAccess(req);
     if (o.status === 'pending' && new Date(o.expires_at).getTime() <= Date.now() + 1000) {
       await expireOrder(sql, o.id, true); // a GET never shows pending after expires_at
       [o] = await sql`select * from orders where id = ${o.id}`;
     }
     const [items, tickets] = await Promise.all([itemsOf(sql, o.id), ticketsOf(sql, o.id)]);
-    return { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t)) };
+    // D108: the buyer sees every ticket of the order, but a code only while they still hold it; org members see codes.
+    const me = req.user!.email.toLowerCase();
+    const mayCode = (t: any) => who !== 'buyer' || String(t.holder_email).toLowerCase() === me;
+    return { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, mayCode(t))) };
   });
 
   async function orderPage(rows: any[], limit: number, pc: { key: Buffer; tag: string; scope: string }) {

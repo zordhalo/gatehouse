@@ -19,6 +19,11 @@ const lockOrg = (t: Tx, orgId: string) => t`select id from orgs where id = ${org
 const scopeIn = (t: Tx, orgId: string, userId: string) => loadScope(t as unknown as Sql, orgId, userId);
 const isOwner = (req: FastifyRequest) => req.org!.role === 'owner';
 
+/** Body parsed without throwing: [body or {}, the 400 to throw once the 404/403 checks have run]. */
+function parseLater(raw: unknown): [Record<string, unknown>, unknown] {
+  try { return [bodyObject(raw), null]; } catch (e) { return [{}, e]; }
+}
+
 export function teamRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
   type TeamRow = { id: string; name: string; parent_team_id: string | null; path: string[]; created_at: Date };
   const getTeam = async (db: typeof sql | Tx, orgId: string, id: unknown) => {
@@ -39,11 +44,12 @@ export function teamRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
 
   app.post('/api/orgs/:orgId/teams', { config: { access: 'org:member' } }, async (req, reply) => {
     const orgId = req.org!.id;
-    const b = bodyObject(req.body);
+    const [b, bodyErr] = parseLater(req.body);
     const raw = b.parent_team_id;
     const parentId = typeof raw === 'string' && raw !== '' ? raw : null; // wrong type or '' is a 400 below, not a lookup
     if (parentId !== null && !(await getTeam(sql, orgId, parentId))) throw notFound();
     if (!isOwner(req) && (parentId === null || !req.scope!.led.includes(parentId))) throw forbidden();
+    if (bodyErr) throw bodyErr;
     if (raw !== undefined && raw !== null && parentId === null) throw validation('parent_team_id is invalid');
     const nm = name(b)!;
     const row = await withTx(sql, async (t) => {
@@ -72,10 +78,11 @@ export function teamRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
   app.patch('/api/orgs/:orgId/teams/:teamId', { config: { access: 'org:member' } }, async (req) => {
     const orgId = req.org!.id;
     const cur = await teamParam(req);
-    const b = bodyObject(req.body);
+    const [b, bodyErr] = parseLater(req.body);
     const rawParent = b.parent_team_id;
     if (typeof rawParent === 'string' && rawParent !== '' && !(await getTeam(sql, orgId, rawParent))) throw notFound();
     if (!isOwner(req)) throw forbidden();
+    if (bodyErr) throw bodyErr;
     if (b.name === undefined && rawParent === undefined) throw validation('name or parent_team_id is required');
     if (rawParent !== undefined && rawParent !== null && (typeof rawParent !== 'string' || rawParent === '')) throw validation('parent_team_id is invalid');
     const nm = name(b, 'name', true);
@@ -135,10 +142,11 @@ export function teamRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
   app.post('/api/orgs/:orgId/teams/:teamId/members', { config: { access: 'org:member' } }, async (req, reply) => {
     const orgId = req.org!.id;
     const cur = await teamParam(req);
-    const b = bodyObject(req.body);
+    const [b, bodyErr] = parseLater(req.body);
     const uid = b.user_id;
     if (typeof uid === 'string' && uid !== '' && !(await orgMember(sql, orgId, uid))) throw notFound();
     if (!isOwner(req) && !req.scope!.led.includes(cur.id)) throw forbidden();
+    if (bodyErr) throw bodyErr;
     const out = await withTx(sql, async (t) => {
       await lockOrg(t, orgId);
       const team = await getTeam(t, orgId, cur.id);
@@ -148,6 +156,8 @@ export function teamRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
         const s = await scopeIn(t, orgId, req.user!.id);
         const roots = s.leadRoots.filter((r) => team.path.includes(r));
         if (!s.led.includes(team.id) || !roots.length) throw forbidden();
+        // The lead may manage this team, so a malformed user_id is now a 400 (never a 500 from an undefined SQL param).
+        if (typeof uid !== 'string' || uid === '') throw validation('user_id is invalid');
         const [{ ok }] = (await t`select exists (select 1 from team_memberships um join teams x on x.id = um.team_id
           where um.org_id = ${orgId} and um.user_id = ${uid as string} and x.path && ${roots}::text[]) as ok`) as any;
         if (!ok) throw forbidden();

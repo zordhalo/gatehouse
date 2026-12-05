@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { api, cancelEvent, expectError, expectStatus, paidOrder, psql, publishedEvent, refund, register, setupTenant, createEvent, createTicketType } from './helpers.ts';
 import { attendees, checkIn, importTickets, line, outbox, subscribe, ticketRow } from './checkin-helpers.ts';
 
-const TICKET_KEYS = ['checked_in_at', 'code', 'event_id', 'holder_email', 'holder_name', 'id', 'order_id', 'status', 'ticket_type_id'];
+const TICKET_KEYS = ['checked_in_at', 'code', 'event_id', 'fee_cents', 'holder_email', 'holder_name', 'id', 'order_id', 'price_paid_cents', 'refunded_cents', 'seat', 'status', 'tax_cents', 'ticket_type_id', 'transfer_count']; // + Addendum B fields
 
 async function fixture(tt: Record<string, unknown> = {}, qty = 3) {
   const t = await setupTenant();

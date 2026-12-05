@@ -85,7 +85,7 @@ test('T05-48 storm: gross equals paid totals, refunded equals void tickets on pa
   const refunded = voidTickets * PRICE;
   const first = await ledger(s.t.owner.token, s.t.org.id, 'limit=7');
   expectStatus(first, 200);
-  assert.deepEqual(first.body.summary, { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded });
+  assert.deepEqual(first.body.summary, { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded, fees_cents: 0, tax_cents: 0 });
   let cursor: string | null = first.body.next_cursor;
   while (cursor) {
     const page = await ledger(s.t.owner.token, s.t.org.id, `limit=7&cursor=${encodeURIComponent(cursor)}`);
