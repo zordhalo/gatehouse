@@ -5,7 +5,8 @@ import type { Sql } from '../db.ts';
 
 export interface BgCtx { cfg: Config; sql: Sql; log: FastifyBaseLogger }
 type Loop = (ctx: BgCtx, signal: AbortSignal) => Promise<void>;
-export const loops: Loop[] = [];
+import { pruneLoop } from './prune.ts';
+export const loops: Loop[] = [pruneLoop];
 
 export function startBackground(ctx: BgCtx): () => Promise<void> {
   const ac = new AbortController();

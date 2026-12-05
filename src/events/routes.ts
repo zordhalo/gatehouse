@@ -1,0 +1,198 @@
+// Org-scoped events and ticket types, plus the public event routes.
+// Order inside every handler: resource 404 -> role 403 -> body 400 -> locked state 409.
+// Lock order (shared with orders): events -> ticket types (id asc).
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { AppCtx } from '../app.ts';
+import type { Tx } from '../db.ts';
+import { err, notFound, validation } from '../errors.ts';
+import { requireOwner } from '../http/access.ts';
+import { parsePage, toPage } from '../http/pagination.ts';
+import { bodyObject, instant, int, queryStr, str } from '../http/validate.ts';
+import { ID_RE } from '../lib/ids.ts';
+import { localToUtc, validTimeZone } from '../lib/time.ts';
+import { cancelEvent } from './cancel.ts';
+import { eventDto, ticketTypeDto } from './dto.ts';
+
+const SLUG = /^[a-z0-9-]{3,40}$/;
+const cancelled = () => err(409, 'event_cancelled', 'Event is cancelled');
+const title = (b: Record<string, unknown>, k: string, optional = false) => {
+  const v = str(b, k, { max: 200, optional });
+  if (v !== undefined && !/\S/.test(v)) throw validation(`${k} is invalid`);
+  return v;
+};
+const conv = (local: string, tz: string) => {
+  const r = localToUtc(local, tz);
+  if (!r.ok) throw r.code === 'invalid_local_time' ? err(400, 'invalid_local_time', 'Local time does not exist in this time zone') : validation('Invalid local time');
+  return r.utcMs;
+};
+const lockEvent = async (tx: Tx, id: string, mode: 'update' | 'share') =>
+  (mode === 'update' ? await tx`select * from events where id = ${id} for update` : await tx`select * from events where id = ${id} for share`)[0]!;
+const ticketTypes = (q: any, eventId: string) => q`select * from ticket_types where event_id = ${eventId} order by seq`;
+
+export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
+  async function loadEvent(req: FastifyRequest) {
+    const id = (req.params as any).eventId as string;
+    if (!ID_RE.test(id)) throw notFound();
+    const [e] = await sql`select * from events where id = ${id} and org_id = ${req.org!.id}`;
+    if (!e) throw notFound();
+    return e;
+  }
+  const member = { config: { access: 'org:member' as const } };
+
+  app.post('/api/orgs/:orgId/events', member, async (req, reply) => {
+    const b = bodyObject(req.body);
+    const t = title(b, 'title')!;
+    const description = str(b, 'description', { min: 0, max: 5000, optional: true }) ?? '';
+    const tz = validTimeZone(b.timezone);
+    if (!tz) throw validation('Unknown time zone');
+    const sl = str(b, 'starts_at_local', { max: 19 })!;
+    const el = str(b, 'ends_at_local', { max: 19 })!;
+    const s = conv(sl, tz), e = conv(el, tz);
+    if (e <= s) throw validation('ends_at must be after starts_at');
+    const [row] = await sql`insert into events (org_id, title, description, timezone, starts_local, ends_local, starts_at, ends_at)
+      values (${req.org!.id}, ${t}, ${description}, ${tz}, ${sl}, ${el}, ${new Date(s)}, ${new Date(e)}) returning *`;
+    return reply.code(201).send({ event: eventDto(row) });
+  });
+
+  app.get('/api/orgs/:orgId/events', member, async (req) => {
+    const pc = { key: cursorKey, tag: 'events', scope: req.org!.id };
+    const { limit, after } = parsePage(req.query, pc);
+    const rows = await sql`select * from events where org_id = ${req.org!.id} and seq > ${after} order by seq limit ${limit + 1}`;
+    return toPage(rows as any[], limit, pc, eventDto);
+  });
+
+  app.get('/api/orgs/:orgId/events/:eventId', member, async (req) => {
+    const e = await loadEvent(req);
+    return { event: eventDto(e), ticket_types: (await ticketTypes(sql, e.id)).map(ticketTypeDto) };
+  });
+
+  app.patch('/api/orgs/:orgId/events/:eventId', member, async (req) => {
+    const { id } = await loadEvent(req);
+    const b = bodyObject(req.body);
+    const t = title(b, 'title', true);
+    const description = str(b, 'description', { min: 0, max: 5000, optional: true });
+    if (b.timezone !== undefined && !validTimeZone(b.timezone)) throw validation('Unknown time zone');
+    const slIn = str(b, 'starts_at_local', { max: 19, optional: true });
+    const elIn = str(b, 'ends_at_local', { max: 19, optional: true });
+    const row = await sql.begin(async (tx) => {
+      const ev = await lockEvent(tx, id, 'update');
+      const changes: Record<string, unknown> = {};
+      if (t !== undefined) changes.title = t;
+      if (description !== undefined) changes.description = description;
+      if (b.timezone !== undefined || slIn !== undefined || elIn !== undefined) {
+        const tz = (b.timezone as string | undefined) ?? ev.timezone;
+        const sl = slIn ?? ev.starts_local, el = elIn ?? ev.ends_local;
+        const s = conv(sl, tz), e = conv(el, tz);
+        if (e <= s) throw validation('ends_at must be after starts_at');
+        Object.assign(changes, { timezone: tz, starts_local: sl, ends_local: el, starts_at: new Date(s), ends_at: new Date(e) });
+      }
+      if (ev.status === 'cancelled') throw cancelled(); // after every 400
+      if (!Object.keys(changes).length) return ev;
+      const [r] = await tx`update events set ${tx(changes)}, updated_at = clock_timestamp() where id = ${id} returning *`;
+      return r!;
+    });
+    return { event: eventDto(row) };
+  });
+
+  app.post('/api/orgs/:orgId/events/:eventId/publish', member, async (req) => {
+    const { id } = await loadEvent(req);
+    const row = await sql.begin(async (tx) => {
+      const ev = await lockEvent(tx, id, 'update');
+      if (ev.status === 'cancelled') throw cancelled();
+      if (ev.status === 'published') return ev;
+      if (!(await tx`select 1 from ticket_types where event_id = ${id} limit 1`).length) throw err(409, 'no_ticket_types', 'Event has no ticket types');
+      const [r] = await tx`update events set status = 'published', published_at = clock_timestamp(), updated_at = clock_timestamp()
+        where id = ${id} returning *`;
+      return r!;
+    });
+    return { event: eventDto(row) };
+  });
+
+  app.post('/api/orgs/:orgId/events/:eventId/cancel', member, async (req) => {
+    const { id } = await loadEvent(req);
+    requireOwner(req);
+    const row = await sql.begin(async (tx) => {
+      const ev = await lockEvent(tx, id, 'update');
+      if (ev.status === 'cancelled') throw cancelled();
+      return cancelEvent(tx, ev);
+    });
+    return { event: eventDto(row) };
+  });
+
+  function ttFields(b: Record<string, unknown>, partial: boolean) {
+    return {
+      name: title(b, 'name', partial),
+      price_cents: int(b, 'price_cents', { min: 0, max: 100_000_000, optional: partial }),
+      quantity: int(b, 'quantity', { min: 1, max: 1_000_000, optional: partial }),
+      max_per_order: int(b, 'max_per_order', { min: 1, max: 1000, optional: true }),
+      sales_start: instant(b, 'sales_start', { optional: true, nullable: true }),
+      sales_end: instant(b, 'sales_end', { optional: true, nullable: true }),
+    };
+  }
+  const window = (s: Date | null, e: Date | null) => {
+    if (s && e && e <= s) throw validation('sales_end must be after sales_start');
+  };
+
+  app.post('/api/orgs/:orgId/events/:eventId/ticket-types', member, async (req, reply) => {
+    const { id } = await loadEvent(req);
+    const f = ttFields(bodyObject(req.body), false);
+    window(f.sales_start ?? null, f.sales_end ?? null);
+    const row = await sql.begin(async (tx) => {
+      const ev = await lockEvent(tx, id, 'share'); // concurrent creates don't block each other
+      if (ev.status === 'cancelled') throw cancelled();
+      const [r] = await tx`insert into ticket_types (event_id, name, price_cents, quantity, max_per_order, sales_start, sales_end)
+        values (${id}, ${f.name!}, ${f.price_cents!}, ${f.quantity!}, ${f.max_per_order ?? 10}, ${f.sales_start ?? null}, ${f.sales_end ?? null})
+        returning *`;
+      return r!;
+    });
+    return reply.code(201).send({ ticket_type: ticketTypeDto(row) });
+  });
+
+  app.patch('/api/orgs/:orgId/events/:eventId/ticket-types/:ttId', member, async (req) => {
+    const { id } = await loadEvent(req);
+    const ttId = (req.params as any).ttId as string;
+    if (!ID_RE.test(ttId) || !(await sql`select 1 from ticket_types where id = ${ttId} and event_id = ${id}`).length) throw notFound();
+    const f = ttFields(bodyObject(req.body), true);
+    const row = await sql.begin(async (tx) => {
+      const ev = await lockEvent(tx, id, 'share');
+      const [t] = await tx`select * from ticket_types where id = ${ttId} for update`;
+      const changes: Record<string, unknown> = {};
+      for (const k of ['name', 'price_cents', 'quantity', 'max_per_order', 'sales_start', 'sales_end'] as const)
+        if (f[k] !== undefined) changes[k] = f[k];
+      window(f.sales_start !== undefined ? f.sales_start : t!.sales_start, f.sales_end !== undefined ? f.sales_end : t!.sales_end);
+      if (ev.status === 'cancelled') throw cancelled();
+      if (!Object.keys(changes).length) return t!;
+      const qty = f.quantity ?? t!.quantity;
+      const [r] = await tx`update ticket_types set ${tx(changes)} where id = ${ttId} and sold + held <= ${qty} returning *`;
+      if (!r) throw err(409, 'quantity_below_sold', 'Quantity is below tickets sold or held');
+      // step 06: promote the waitlist here when quantity grew
+      return r;
+    });
+    return { ticket_type: ticketTypeDto(row) };
+  });
+
+  // Public: published events only; drafts, cancelled and unknown ids are all the same 404.
+  app.get('/api/events', { config: { access: 'public' } }, async (req) => {
+    const slug = queryStr(req.query, 'org', 1000);
+    let orgId: string | null = null;
+    if (slug !== undefined) {
+      const [o] = SLUG.test(slug) ? await sql`select id from orgs where slug = ${slug}` : [];
+      if (!o) return { items: [], next_cursor: null };
+      orgId = o.id;
+    }
+    const pc = { key: cursorKey, tag: 'pub-events', scope: orgId ?? '*' };
+    const { limit, after } = parsePage(req.query, pc);
+    const rows = orgId
+      ? await sql`select * from events where status = 'published' and org_id = ${orgId} and seq > ${after} order by seq limit ${limit + 1}`
+      : await sql`select * from events where status = 'published' and seq > ${after} order by seq limit ${limit + 1}`;
+    return toPage(rows as any[], limit, pc, eventDto);
+  });
+
+  app.get('/api/events/:eventId', { config: { access: 'public' } }, async (req) => {
+    const id = (req.params as any).eventId as string;
+    if (!ID_RE.test(id)) throw notFound();
+    const [e] = await sql`select * from events where id = ${id} and status = 'published'`;
+    if (!e) throw notFound();
+    return { event: eventDto(e), ticket_types: (await ticketTypes(sql, id)).map(ticketTypeDto) };
+  });
+}

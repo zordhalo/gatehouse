@@ -1,7 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppCtx } from '../app.ts';
+import { authRoutes } from '../auth/routes.ts';
+import { eventRoutes } from '../events/routes.ts';
+import { orgRoutes } from '../orgs/routes.ts';
 import { healthRoutes } from './health.ts';
 
 export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
   healthRoutes(app, ctx);
+  await authRoutes(app, ctx);
+  orgRoutes(app, ctx);
+  eventRoutes(app, ctx);
 }

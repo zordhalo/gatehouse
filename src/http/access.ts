@@ -11,7 +11,7 @@ import { ID_RE } from '../lib/ids.ts';
 export type Access = 'public' | 'optional' | 'auth' | 'org:member' | 'org:owner';
 const ACCESS: readonly Access[] = ['public', 'optional', 'auth', 'org:member', 'org:owner'];
 export type Role = 'owner' | 'staff';
-export interface User { id: string; email: string; name: string; created_at: string }
+export interface User { id: string; email: string; name: string; created_at: Date | string }
 
 export interface AccessDeps {
   authenticate(tokenHash: Buffer): Promise<User | null>;

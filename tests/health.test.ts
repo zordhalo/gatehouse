@@ -19,7 +19,7 @@ test('T01-01/02/03 health', async () => {
 });
 
 test('T01-04/05/08 unknown routes and methods are 404 envelopes', async () => {
-  for (const p of ['/api/nope', '/nope', '/', '/api', '/api/orgs/', '/api/' + 'x'.repeat(5000), '/api/' + 'y'.repeat(200) + '/z']) {
+  for (const p of ['/api/nope', '/nope', '/', '/api', '/api/nope/', '/api/' + 'x'.repeat(5000), '/api/' + 'y'.repeat(200) + '/z']) {
     const r = await fetch(ROOT + p);
     assert.equal(r.status, 404, p.slice(0, 40));
     const b = await r.json();

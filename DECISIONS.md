@@ -59,3 +59,12 @@ Status: entries are written before or during the step that implements them. Each
 <!-- Template for new entries:
 - **Dnn. <decision>.** Why: <reason>. Rejected: <alternative>. (checklist: <ids>; time: HH:MM)
 -->
+
+## Step 02 (auth, orgs, members)
+
+- **D47. Login throttle keyed by lowercased email in Postgres.** Failed attempts only are recorded, under a per-email advisory lock, so exactly 10 failures are admitted in 60 s and the 11th attempt (even with the right password) is 429. Successes and 429s record nothing, so spamming can't extend a lock-out. Alternative rejected: in-process counter (lost on restart, wrong with >1 process).
+- **D48. Unknown emails verify against a dummy scrypt hash** so login timing doesn't reveal which emails exist; the 401 body is byte-identical for every failure.
+- **D49. Member mutations serialise on the org row (`SELECT ... FOR UPDATE`)** and recount owners under that lock, so two owners demoting or removing each other at once leave exactly one owner (one 200/204, one 409 `last_owner`). The caller's role is a snapshot at request arrival; if B arrives only after A's change committed, B is already staff/removed and gets 403/404, which is the correct sequential answer.
+- **D50. Trailing whitespace on `Authorization` is accepted**: RFC 9110 strips optional whitespace from field values before the server sees them.
+- **D51. ASCII-only emails**, compared case-insensitively via a generated `email_norm` column with a unique constraint (closes the duplicate-register race).
+- **D52. A path that can't be decoded (bad percent-encoding) is 404 `not_found`**, the same as any malformed id.

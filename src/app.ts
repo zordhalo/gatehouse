@@ -31,10 +31,11 @@ export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {
     keepAliveTimeout: 65_000,
     forceCloseConnections: 'idle',
     genReqId: () => randomUUID(),
-    // Router-level failures (bad percent-encoding, etc.) still get the envelope and headers.
+    // Router-level failures (bad percent-encoding in a path): no route can match, so 404 like any
+    // malformed id, with the envelope and headers.
     frameworkErrors: (_e, _req, reply: any) => {
-      reply.code(400).header('x-content-type-options', 'nosniff').header('cache-control', 'no-store')
-        .send(errorBody('validation_error', 'Invalid request'));
+      reply.code(404).header('x-content-type-options', 'nosniff').header('cache-control', 'no-store')
+        .send(errorBody('not_found', 'Resource not found'));
     },
     // Socket-level parse failures (oversized headers, malformed HTTP) never reach Fastify routing.
     clientErrorHandler: (e: any, socket) => {

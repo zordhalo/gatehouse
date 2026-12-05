@@ -2,6 +2,8 @@
 // resource the caller can't see is still 404. Wrong types never coerce; NUL bytes are rejected.
 import { AppError, validation } from '../errors.ts';
 
+declare const Temporal: any;
+
 export const BAD_BODY = Symbol('bad-body');
 
 /** The request body as a plain object, or 400. Unknown fields are ignored (never bound). */
@@ -20,7 +22,9 @@ export function str(o: Record<string, unknown>, k: string, opts: Opt & { min?: n
   const bad = opts.err ?? validation(`${k} is invalid`);
   if (typeof v !== 'string') throw bad;
   if (v.includes('\u0000')) throw bad;
-  if (v.length < (opts.min ?? 1) || v.length > (opts.max ?? 1000)) throw bad;
+  // Lengths count code points (like Postgres char_length), so one emoji is one character.
+  const n = v.length > 4 * (opts.max ?? 1000) ? Infinity : [...v].length;
+  if (n < (opts.min ?? 1) || n > (opts.max ?? 1000)) throw bad;
   return v;
 }
 
@@ -39,14 +43,18 @@ export function instant(o: Record<string, unknown>, k: string, opts: Opt & { nul
   if (typeof v !== 'string' || v.length > 40 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.test(v)) {
     throw validation(`${k} must be an ISO 8601 timestamp with offset`);
   }
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) throw validation(`${k} is invalid`);
-  return d;
+  try {
+    if (v[16] === ":" && Number(v.slice(17, 19)) > 59) throw new Error("leap second"); // Temporal maps :60 to :59
+    return new Date(Temporal.Instant.from(v).epochMilliseconds); // rejects Feb 30, 24:00
+  } catch {
+    throw validation(`${k} is invalid`);
+  }
 }
 
 export const isoZ = (d: Date | string | null | undefined) => (d == null ? null : new Date(d).toISOString());
 
-const EMAIL = /^[^\s@\u0000]+@[^\s@\u0000]+\.[^\s@\u0000]+$/;
+// ASCII-only (D51): lower() is deterministic and there are no homograph or normalisation cases.
+const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 export function email(o: Record<string, unknown>, k = 'email'): string {
   const v = str(o, k, { max: 254 })!;
   if (!EMAIL.test(v)) throw validation(`${k} is invalid`);
@@ -58,5 +66,12 @@ export function queryStr(q: unknown, k: string, max = 200): string | undefined {
   const v = (q as Record<string, unknown> | undefined)?.[k];
   if (v === undefined) return undefined;
   if (typeof v !== 'string' || v.length > max || v.includes('\u0000')) throw validation(`${k} is invalid`);
+  return v;
+}
+
+/** 1..200 code points with at least one non-space character. */
+export function name(o: Record<string, unknown>, k = 'name', optional = false): string | undefined {
+  const v = str(o, k, { max: 200, optional });
+  if (v !== undefined && !/\S/.test(v)) throw validation(`${k} is invalid`);
   return v;
 }
