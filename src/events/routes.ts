@@ -4,7 +4,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx, type Tx } from '../db.ts';
-import { err, notFound, validation } from '../errors.ts';
+import { err, forbidden, notFound, validation } from '../errors.ts';
+import { leadsEvent, visibleSql } from '../teams/scope.ts';
 import { requireOwner } from '../http/access.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject, instant, int, str } from '../http/validate.ts';
@@ -12,6 +13,7 @@ import { ID_RE } from '../lib/ids.ts';
 import { localToUtc, validTimeZone } from '../lib/time.ts';
 import { promote, sweepEvent } from '../orders/core.ts';
 import { cancelEvent } from './cancel.ts';
+import { orgEvent, orgTeam } from './load.ts';
 import { eventDto, ticketTypeDto } from './dto.ts';
 
 const SLUG = /^[a-z0-9-]{3,40}$/;
@@ -33,17 +35,14 @@ const lockEvent = async (tx: Tx, id: string, mode: 'update' | 'share') =>
 const ticketTypes = (q: any, eventId: string) => q`select * from ticket_types where event_id = ${eventId} order by seq`;
 
 export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
-  async function loadEvent(req: FastifyRequest) {
-    const id = (req.params as any).eventId as string;
-    if (!ID_RE.test(id)) throw notFound();
-    const [e] = await sql`select * from events where id = ${id} and org_id = ${req.org!.id}`;
-    if (!e) throw notFound();
-    return e;
-  }
+  const loadEvent = (req: FastifyRequest) => orgEvent(sql, req); // 404 for other orgs AND for events the caller can't see
   const member = { config: { access: 'org:member' as const } };
 
   app.post('/api/orgs/:orgId/events', member, async (req, reply) => {
     const b = bodyObject(req.body);
+    // D87: owners and staff in no team may use any team of the org; staff in teams only a team they cover (or none).
+    const teamId = b.team_id === undefined || b.team_id === null ? null : (await orgTeam(sql, req.org!.id, b.team_id)).id as string;
+    if (teamId !== null && !req.scope!.all && !req.scope!.covered.includes(teamId)) throw forbidden();
     const t = title(b, 'title')!;
     const description = str(b, 'description', { min: 0, max: 5000, optional: true }) ?? '';
     const tz = validTimeZone(b.timezone);
@@ -52,15 +51,16 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     const el = str(b, 'ends_at_local', { max: 19 })!;
     const s = conv(sl, tz), e = conv(el, tz);
     if (e <= s) throw validation('ends_at must be after starts_at');
-    const [row] = await sql`insert into events (org_id, title, description, timezone, starts_local, ends_local, starts_at, ends_at)
-      values (${req.org!.id}, ${t}, ${description}, ${tz}, ${sl}, ${el}, ${new Date(s)}, ${new Date(e)}) returning *`;
+    const [row] = await sql`insert into events (org_id, team_id, title, description, timezone, starts_local, ends_local, starts_at, ends_at)
+      values (${req.org!.id}, ${teamId}, ${t}, ${description}, ${tz}, ${sl}, ${el}, ${new Date(s)}, ${new Date(e)}) returning *`;
     return reply.code(201).send({ event: eventDto(row) });
   });
 
   app.get('/api/orgs/:orgId/events', member, async (req) => {
     const pc = { key: cursorKey, tag: 'events', scope: req.org!.id };
     const { limit, after } = parsePage(req.query, pc);
-    const rows = await sql`select * from events where org_id = ${req.org!.id} and seq > ${after} order by seq limit ${limit + 1}`;
+    const rows = await sql`select * from events e where org_id = ${req.org!.id} and seq > ${after} and ${visibleSql(sql, req.scope!)}
+      order by seq limit ${limit + 1}`;
     return toPage(rows as any[], limit, pc, eventDto);
   });
 
@@ -71,8 +71,15 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
   });
 
   app.patch('/api/orgs/:orgId/events/:eventId', member, async (req) => {
-    const { id } = await loadEvent(req);
+    const loaded = await loadEvent(req);
+    const id = loaded.id as string;
     const b = bodyObject(req.body);
+    // D88: 404 (team) > 403 (move right) > 400 (other fields). Re-checked under the event lock below.
+    const moving = b.team_id !== undefined;
+    const newTeam = !moving || b.team_id === null ? null : (await orgTeam(sql, req.org!.id, b.team_id)).id as string;
+    const mayMove = (from: string | null) => from === newTeam || req.scope!.owner
+      || (newTeam !== null && leadsEvent(req.scope!, from) && leadsEvent(req.scope!, newTeam));
+    if (moving && !mayMove(loaded.team_id)) throw forbidden();
     const t = title(b, 'title', true);
     const description = str(b, 'description', { min: 0, max: 5000, optional: true });
     if (b.timezone !== undefined && !validTimeZone(b.timezone)) throw validation('Unknown time zone');
@@ -81,6 +88,8 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     const row = await sql.begin(async (tx) => {
       const ev = await lockEvent(tx, id, 'update');
       const changes: Record<string, unknown> = {};
+      if (moving && !mayMove(ev.team_id)) throw forbidden(); // the team changed since the pre-check
+      if (moving && ev.team_id !== newTeam) changes.team_id = newTeam;
       if (t !== undefined) changes.title = t;
       if (description !== undefined) changes.description = description;
       if (b.timezone !== undefined || slIn !== undefined || elIn !== undefined) {

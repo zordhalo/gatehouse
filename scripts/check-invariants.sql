@@ -82,3 +82,13 @@ select 'I13 waitlist on closed event' as inv, w.id, e.status from waitlist_entri
 join ticket_types tt on tt.id = w.ticket_type_id join events e on e.id = tt.event_id where e.status <> 'published';
 select 'I13 promoted order not single' as inv, o.id from orders o
 where o.source = 'waitlist' and coalesce((select sum(quantity) from order_items where order_id = o.id), 0) <> 1;
+
+-- I14 team tree is consistent: path ends with the team, its parent precedes it, depth <= 5.
+select 'I14 team path' as inv, t.id from teams t left join teams p on p.id = t.parent_team_id
+where t.path[cardinality(t.path)] <> t.id or cardinality(t.path) > 5
+   or (t.parent_team_id is not null and (p.id is null or p.org_id <> t.org_id or t.path[1:cardinality(t.path) - 1] <> p.path));
+
+-- I15 every team membership is backed by an org membership; I16 an event's team is in the event's org.
+select 'I15 team member not in org' as inv, tm.team_id, tm.user_id from team_memberships tm
+left join memberships m on m.org_id = tm.org_id and m.user_id = tm.user_id where m.user_id is null;
+select 'I16 event team other org' as inv, e.id from events e join teams t on t.id = e.team_id where t.org_id <> e.org_id;

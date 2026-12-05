@@ -50,8 +50,8 @@ export async function cancelEvent(tx: Tx, event: any) {
     const items = await itemsFor(tx, refunds.map((r) => r.order_id));
     await emitMany(tx, ev!.org_id, 'order.refunded', refunds.map((r) => ({
       refund: refundDto(r, [...per.get(r.order_id)!.ids].sort()), order: orderDto(byOrder.get(r.order_id), items.get(r.order_id) ?? []),
-    })));
+    })), ev!.id);
   }
-  await emit(tx, ev!.org_id, 'event.cancelled', { event: eventDto(ev) });
+  await emit(tx, ev!.org_id, 'event.cancelled', { event: eventDto(ev) }, ev!.id);
   return ev!;
 }

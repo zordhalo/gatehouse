@@ -10,19 +10,11 @@ import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject, EMAIL, queryStr, str } from '../http/validate.ts';
 import { csvRow, parseCsv } from '../lib/csv.ts';
 import { toIso } from '../lib/dto.ts';
-import { ID_RE } from '../lib/ids.ts';
+import { orgEvent } from '../events/load.ts';
 import { emit, ticketDto } from '../orders/core.ts';
 
 const MAX_CSV_BYTES = 1_048_576;
 const MAX_CSV_ROWS = 1000;
-
-/** The path event, scoped to the caller's org (membership already proven), else 404. */
-export async function orgEvent(sql: Sql, req: FastifyRequest) {
-  const id = (req.params as any).eventId as string;
-  const [ev] = ID_RE.test(id) ? await sql`select id, org_id, status from events where id = ${id} and org_id = ${req.org!.id}` : [];
-  if (!ev) throw notFound();
-  return ev;
-}
 
 /** The single `file` part of a multipart request, bounded at `max` bytes (413 above it). */
 export async function filePart(req: FastifyRequest, max: number): Promise<Buffer> {
@@ -63,7 +55,7 @@ export function attendeeRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx)
       const [t] = await tx`update tickets set status = 'checked_in', checked_in_at = clock_timestamp()
         where code = ${code} and event_id = ${ev.id} and status = 'valid' returning *`;
       if (t) {
-        await emit(tx, ev.org_id, 'ticket.checked_in', { ticket: ticketDto(t, false) });
+        await emit(tx, ev.org_id, 'ticket.checked_in', { ticket: ticketDto(t, false) }, ev.id);
         return { t };
       }
       const [x] = await tx`select status from tickets where code = ${code} and event_id = ${ev.id}`;

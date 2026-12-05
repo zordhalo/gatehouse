@@ -38,18 +38,32 @@ export const lockTypes = (tx: Tx, ids: string[]) =>
   tx`select id from ticket_types where id = any(${[...ids].sort()}::text[]) order by id for update`;
 
 /** Outbox: one event row plus one delivery per subscribed webhook, only if somebody listens. */
-export async function emit(tx: Tx, orgId: string, type: string, data: unknown) {
-  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events) for key share),
+/**
+ * Webhooks that receive `type` for an event of `eventId`, decided now, "when the event fires" (Addendum A, D89):
+ * owner-created hooks always; a lead's hook only while its creator is an owner or leads the event's team (any
+ * ancestor-or-self lead role). KEY SHARE: a concurrent webhook DELETE waits for this transaction.
+ */
+const subscribers = (tx: Tx, orgId: string, type: string, eventId: string) => tx`
+  select w.id from webhooks w where w.org_id = ${orgId} and ${type} = any(w.events)
+    and (not w.lead_scoped
+      or exists (select 1 from memberships m where m.org_id = w.org_id and m.user_id = w.created_by and m.role = 'owner')
+      or exists (select 1 from events e join teams t on t.id = e.team_id
+                   join team_memberships tm on tm.org_id = w.org_id and tm.team_id = any(t.path) and tm.role = 'lead'
+                  where e.id = ${eventId} and tm.user_id = w.created_by))
+  for key share of w`;
+
+export async function emit(tx: Tx, orgId: string, type: string, data: unknown, eventId: string) {
+  await tx`with subs as (${subscribers(tx, orgId, type, eventId)}),
     ev as (insert into webhook_events (org_id, type, data)
            select ${orgId}, ${type}, ${tx.json(data as any)} where exists (select 1 from subs) returning id)
     insert into webhook_deliveries (event_id, webhook_id) select ev.id, subs.id from ev, subs`;
 }
 
 /** Many events of one type in two statements (event cancel can refund thousands of orders). */
-export async function emitMany(tx: Tx, orgId: string, type: string, datas: unknown[]) {
+export async function emitMany(tx: Tx, orgId: string, type: string, datas: unknown[], eventId: string) {
   if (!datas.length) return;
   const docs = datas.map((d) => JSON.stringify(d));
-  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events) for key share),
+  await tx`with subs as (${subscribers(tx, orgId, type, eventId)}),
     ev as (insert into webhook_events (org_id, type, data)
            select ${orgId}, ${type}, u.d::jsonb from unnest(${docs}::text[]) with ordinality as u(d, n)
             where exists (select 1 from subs) order by u.n returning id)
@@ -96,7 +110,7 @@ export async function insertOrderLines(tx: Tx, p: { userId: string; event: { id:
   if (moved.length !== p.lines.length) throw err(409, 'sold_out', 'Not enough tickets left'); // belt; the caller checked
   const tickets = free ? await issueTickets(tx, o!.id) : [];
   const items = await itemsOf(tx, o!.id);
-  if (free) await emit(tx, p.event.org_id, 'order.paid', { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, false)) });
+  if (free) await emit(tx, p.event.org_id, 'order.paid', { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, false)) }, p.event.id);
   return { order: o!, items, tickets };
 }
 
@@ -135,7 +149,7 @@ export async function promote(tx: Tx, ttId: string): Promise<void> {
     if (!w) return; // nobody waiting: the unit is back on public sale
     const r = await insertOrderLines(tx, { userId: w.user_id, event: ev as any, lines: [{ tt: ttId, n: 1, price: Number(tt.price_cents) }],
       source: 'waitlist', key: null, holdSeconds: holds.seconds });
-    await emit(tx, ev.org_id, 'waitlist.promoted', { order: orderDto(r.order, r.items), ticket_type_id: ttId });
+    await emit(tx, ev.org_id, 'waitlist.promoted', { order: orderDto(r.order, r.items), ticket_type_id: ttId }, ev.id);
   }
 }
 

@@ -1,4 +1,5 @@
-// Webhook subscriptions (owner only). The secret is returned once, at creation, and never again.
+// Webhook subscriptions: owners manage all of the org's; a team lead (Addendum A, D89/D90) manages only their own,
+// which receive events only for events they lead when the event fires. The secret is returned once, at creation.
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { AppCtx } from '../app.ts';
@@ -17,7 +18,9 @@ const attemptDto = (a: any) => ({
 });
 
 export function webhookRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCtx) {
-  const owner = { config: { access: 'org:owner' as const } };
+  const owner = { config: { access: 'org:lead' as const } };
+  /** Owners see every webhook of the org; leads only those they created. */
+  const mine = (req: any) => (req.scope.owner ? sql`true` : sql`created_by = ${req.user.id}`);
 
   app.post('/api/orgs/:orgId/webhooks', owner, async (req, reply) => {
     const b = bodyObject(req.body);
@@ -28,29 +31,30 @@ export function webhookRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: App
     const why = await checkWebhookUrl(b.url, cfg.webhookAllowedHosts);
     if (why) throw validation('url must be a public http or https URL');
     const secret = `whsec_${randomBytes(32).toString('base64url')}`;
-    const [w] = await sql`insert into webhooks (org_id, url, events, secret)
-      values (${req.org!.id}, ${b.url as string}, ${[...new Set(events as string[])]}::text[], ${secret}) returning *`;
+    const [w] = await sql`insert into webhooks (org_id, url, events, secret, created_by, lead_scoped)
+      values (${req.org!.id}, ${b.url as string}, ${[...new Set(events as string[])]}::text[], ${secret}, ${req.user!.id}, ${!req.scope!.owner})
+      returning *`;
     return reply.code(201).send({ webhook: webhookDto(w), secret });
   });
 
   app.get('/api/orgs/:orgId/webhooks', owner, async (req) => {
-    const pc = { key: cursorKey, tag: 'webhooks', scope: req.org!.id };
+    const pc = { key: cursorKey, tag: 'webhooks', scope: req.scope!.owner ? req.org!.id : `${req.org!.id}:${req.user!.id}` };
     const { limit, after } = parsePage(req.query, pc);
     const rows = await sql`select id, seq, org_id, url, events, created_at from webhooks
-      where org_id = ${req.org!.id} and seq > ${after} order by seq limit ${limit + 1}`;
+      where org_id = ${req.org!.id} and ${mine(req)} and seq > ${after} order by seq limit ${limit + 1}`;
     return toPage(rows as any[], limit, pc, webhookDto);
   });
 
   app.delete('/api/orgs/:orgId/webhooks/:webhookId', owner, async (req, reply) => {
     const id = (req.params as any).webhookId as string;
-    const gone = ID_RE.test(id) ? await sql`delete from webhooks where id = ${id} and org_id = ${req.org!.id} returning 1` : [];
+    const gone = ID_RE.test(id) ? await sql`delete from webhooks where id = ${id} and org_id = ${req.org!.id} and ${mine(req)} returning 1` : [];
     if (!gone.length) throw notFound();
     return reply.code(204).send();
   });
 
   app.get('/api/orgs/:orgId/webhooks/:webhookId/deliveries', owner, async (req) => {
     const id = (req.params as any).webhookId as string;
-    const [w] = ID_RE.test(id) ? await sql`select id from webhooks where id = ${id} and org_id = ${req.org!.id}` : [];
+    const [w] = ID_RE.test(id) ? await sql`select id from webhooks where id = ${id} and org_id = ${req.org!.id} and ${mine(req)}` : [];
     if (!w) throw notFound();
     const pc = { key: cursorKey, tag: 'webhook-deliveries', scope: id };
     const { limit, after } = parsePage(req.query, pc);

@@ -6,7 +6,7 @@ import {
   api, createEvent, createTicketType, expectError, expectStatus, listAll, publishedEvent, setupTenant,
 } from './helpers.ts';
 
-const EVENT_KEYS = ['cover_url', 'created_at', 'description', 'ends_at', 'ends_at_local', 'id', 'org_id', 'starts_at', 'starts_at_local', 'status', 'timezone', 'title', 'updated_at'];
+const EVENT_KEYS = ['cover_url', 'created_at', 'description', 'ends_at', 'ends_at_local', 'id', 'org_id', 'starts_at', 'starts_at_local', 'status', 'team_id', 'timezone', 'title', 'updated_at']; // team_id: Addendum A
 const TT_KEYS = ['created_at', 'event_id', 'id', 'max_per_order', 'name', 'price_cents', 'quantity', 'remaining', 'sales_end', 'sales_start'];
 type Tenant = Awaited<ReturnType<typeof setupTenant>>;
 const cancel = (t: Tenant, id: string) => api('POST', `/orgs/${t.org.id}/events/${id}/cancel`, { token: t.owner.token });

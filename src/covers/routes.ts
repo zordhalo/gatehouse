@@ -3,7 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx } from '../db.ts';
 import { err, notFound } from '../errors.ts';
-import { filePart, orgEvent } from '../attendees/routes.ts';
+import { filePart } from '../attendees/routes.ts';
+import { orgEvent } from '../events/load.ts';
 import { ID_RE } from '../lib/ids.ts';
 
 const MAX_COVER_BYTES = 5_242_880;

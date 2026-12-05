@@ -3,7 +3,7 @@ import { toIso } from '../lib/dto.ts';
 export const eventDto = (e: any) => ({
   id: e.id, org_id: e.org_id, title: e.title, description: e.description, timezone: e.timezone,
   starts_at_local: e.starts_local, ends_at_local: e.ends_local, starts_at: toIso(e.starts_at), ends_at: toIso(e.ends_at),
-  status: e.status, cover_url: e.has_cover ? `/api/events/${e.id}/cover` : null,
+  status: e.status, team_id: e.team_id ?? null, cover_url: e.has_cover ? `/api/events/${e.id}/cover` : null,
   created_at: toIso(e.created_at), updated_at: toIso(e.updated_at),
 });
 

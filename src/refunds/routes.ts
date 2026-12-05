@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx } from '../db.ts';
-import { err, notFound, validation } from '../errors.ts';
-import { requireOwner } from '../http/access.ts';
+import { err, forbidden, notFound, validation } from '../errors.ts';
+import { canSeeEvent, leadsEvent } from '../teams/scope.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject } from '../http/validate.ts';
 import { toIso } from '../lib/dto.ts';
@@ -26,9 +26,11 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
   app.post('/api/orgs/:orgId/orders/:orderId/refunds', { config: { access: 'org:member' } }, async (req, reply) => {
     const orderId = (req.params as any).orderId as string;
     const orgId = req.org!.id;
-    const [known] = ID_RE.test(orderId) ? await sql`select 1 from orders where id = ${orderId} and org_id = ${orgId}` : [];
-    if (!known) throw notFound();
-    requireOwner(req);
+    const [known] = ID_RE.test(orderId) ? await sql`select e.team_id from orders o join events e on e.id = o.event_id
+      where o.id = ${orderId} and o.org_id = ${orgId}` : [];
+    // D91: an order of an event the caller can't see is 404; seeing it without owning or leading it is 403.
+    if (!known || !canSeeEvent(req.scope!, known.team_id)) throw notFound();
+    if (!leadsEvent(req.scope!, known.team_id)) throw forbidden();
     const key = req.headers['idempotency-key'];
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw validation('Idempotency-Key header must be 1 to 255 printable ASCII characters');
     const raw = bodyObject(req.body).ticket_ids;
@@ -48,6 +50,9 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
         if (!k || !Buffer.from(k.request_hash).equals(hash)) throw err(409, 'idempotency_conflict', 'Idempotency-Key was used with a different request');
         return { status: k.response_status as number, text: k.response_body as string };
       }
+      // Lock order: idempotency row -> event (share) -> order. Re-check the lead right against the locked team.
+      const [ev] = await tx`select e.team_id from events e join orders o on o.event_id = e.id where o.id = ${orderId} for share of e`;
+      if (!leadsEvent(req.scope!, ev!.team_id)) throw forbidden();
       const [o] = await tx`select * from orders where id = ${orderId} for update`;
       const items = await itemsOf(tx, orderId);
       await lockTypes(tx, items.map((i) => i.ticket_type_id));
@@ -79,7 +84,7 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
           status = case when exists (select 1 from tickets where order_id = ${orderId} and status <> 'void') then 'partially_refunded' else 'refunded' end
         where id = ${orderId} returning *`;
       const body = { refund: refundDto(refund, ids), order: orderDto(ord, items) };
-      await emit(tx, orgId, 'order.refunded', body);
+      await emit(tx, orgId, 'order.refunded', body, o!.event_id);
       const text = JSON.stringify(body);
       await tx`update idempotency_keys set response_status = 201, response_body = ${text}
         where user_id = ${uid} and scope = 'refund' and key = ${key}`;
@@ -88,16 +93,24 @@ export function refundRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     return reply.code(out.status).type('application/json; charset=utf-8').send(out.text);
   });
 
-  app.get('/api/orgs/:orgId/ledger', { config: { access: 'org:owner' } }, async (req) => {
-    const orgId = req.org!.id;
-    const pc = { key: cursorKey, tag: 'ledger', scope: orgId };
+  // Owners see the whole org; a team lead (D92) sees only entries of events they lead, and the summary covers the same set.
+  app.get('/api/orgs/:orgId/ledger', { config: { access: 'org:lead' } }, async (req) => {
+    const orgId = req.org!.id, s0 = req.scope!;
+    const pc = { key: cursorKey, tag: 'ledger', scope: s0.owner ? orgId : `${orgId}:${req.user!.id}` };
     const { limit, after } = parsePage(req.query, pc);
-    // One snapshot, so the page and the org-wide summary can't disagree under concurrent writes.
-    const [rows, s] = await sql.begin('isolation level repeatable read read only', async (tx) => Promise.all([
+    // One snapshot, so the page and the summary can't disagree under concurrent writes.
+    const [rows, s] = await sql.begin('isolation level repeatable read read only', async (tx) => Promise.all(s0.owner ? [
       tx`select * from ledger where org_id = ${orgId} and seq > ${after} order by seq limit ${limit + 1}`,
       tx`select coalesce(sum(amount_cents) filter (where type = 'payment'), 0)::bigint as gross,
                 coalesce(sum(amount_cents) filter (where type = 'refund'), 0)::bigint as refunded
            from ledger where org_id = ${orgId}`,
+    ] : [
+      tx`select l.* from ledger l join orders o on o.id = l.order_id join events e on e.id = o.event_id
+          where l.org_id = ${orgId} and l.seq > ${after} and e.team_id = any(${s0.led}::text[]) order by l.seq limit ${limit + 1}`,
+      tx`select coalesce(sum(l.amount_cents) filter (where l.type = 'payment'), 0)::bigint as gross,
+                coalesce(sum(l.amount_cents) filter (where l.type = 'refund'), 0)::bigint as refunded
+           from ledger l join orders o on o.id = l.order_id join events e on e.id = o.event_id
+          where l.org_id = ${orgId} and e.team_id = any(${s0.led}::text[])`,
     ]));
     const gross = Number(s[0]!.gross), refunded = Number(s[0]!.refunded);
     return { ...toPage(rows as any[], limit, pc, ledgerDto), summary: { gross_cents: gross, refunded_cents: refunded, net_cents: gross - refunded } };

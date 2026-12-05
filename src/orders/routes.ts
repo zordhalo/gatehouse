@@ -7,6 +7,7 @@ import { err, forbidden, notFound, validation } from '../errors.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject } from '../http/validate.ts';
 import { ID_RE } from '../lib/ids.ts';
+import { canSeeEvent, loadScope, visibleSql } from '../teams/scope.ts';
 import {
   emit, expireOrder, insertOrderLines, issueTickets, itemsFor, itemsOf, lockTypes, orderDto, releaseOrderLocked, sweepEvent,
   ticketDto, ticketsOf, type Line,
@@ -86,11 +87,13 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
   async function orderAccess(req: FastifyRequest) {
     const id = (req.params as any).orderId as string;
     if (!ID_RE.test(id)) throw notFound();
-    const [o] = await sql`select o.*, m.role as caller_role from orders o
+    const [o] = await sql`select o.*, m.role as caller_role, e.team_id as event_team_id from orders o join events e on e.id = o.event_id
       left join memberships m on m.org_id = o.org_id and m.user_id = ${req.user!.id} where o.id = ${id}`;
     if (!o) throw notFound();
-    if (o.user_id === req.user!.id) return { o, who: 'buyer' as const };
-    if (o.caller_role) return { o, who: 'member' as const };
+    if (o.user_id === req.user!.id) return { o, who: 'buyer' as const }; // rule 9: buyers are unaffected by teams
+    if (o.caller_role === 'owner') return { o, who: 'member' as const };
+    // Staff see an order only if they can see its event (Addendum A rule 8), else it doesn't exist for them.
+    if (o.caller_role && canSeeEvent(await loadScope(sql, o.org_id, req.user!.id), o.event_team_id)) return { o, who: 'member' as const };
     throw notFound();
   }
 
@@ -117,7 +120,7 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
       const tickets = await issueTickets(tx, o.id);
       await tx`insert into ledger (org_id, order_id, type, amount_cents, reason) values (${o.org_id}, ${o.id}, 'payment', ${paid!.total_cents}, 'purchase')`;
       const order = orderDto(paid, items);
-      await emit(tx, o.org_id, 'order.paid', { order, tickets: tickets.map((t) => ticketDto(t, false)) });
+      await emit(tx, o.org_id, 'order.paid', { order, tickets: tickets.map((t) => ticketDto(t, false)) }, o.event_id);
       return { ok: { order, tickets: tickets.map((t) => ticketDto(t)) } };
     });
     if (out.e) throw out.e;
@@ -171,7 +174,8 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
   app.get('/api/orgs/:orgId/orders', { config: { access: 'org:member' } }, async (req) => {
     const pc = { key: cursorKey, tag: 'org.orders', scope: req.org!.id };
     const { limit, after } = parsePage(req.query, pc);
-    const rows = await sql`select * from orders where org_id = ${req.org!.id} and seq > ${after} order by seq limit ${limit + 1}`;
+    const rows = await sql`select o.* from orders o join events e on e.id = o.event_id
+      where o.org_id = ${req.org!.id} and o.seq > ${after} and ${visibleSql(sql, req.scope!)} order by o.seq limit ${limit + 1}`;
     return orderPage(rows as any[], limit, pc);
   });
 }
