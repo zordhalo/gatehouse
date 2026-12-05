@@ -20,6 +20,12 @@ key exchange and the lack of public verifiability), verified APIs, receiver guid
 [docs/POST-QUANTUM.md](https://github.com/zordhalo/gatehouse/blob/pq-upgrade/docs/POST-QUANTUM.md) on that branch. It went
 through its own review gate (cryptographer, adversary, spec lawyer): 0 blockers, every major fixed.
 
+**It is experimental and not production-ready.** Known gaps: no key rotation, keys held in environment variables
+instead of a KMS, ticket proofs too large for a QR code and not revocable, the at-rest encryption adds no boundary over a
+plain KEK, Node's post-quantum APIs are still experimental, and there is no load test with the flags on. The full list,
+with what each fix would take, is in section 1.1 of
+[docs/POST-QUANTUM.md](https://github.com/zordhalo/gatehouse/blob/pq-upgrade/docs/POST-QUANTUM.md#11-production-readiness-and-known-gaps).
+
 ## Quick start
 
 ```bash

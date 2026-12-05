@@ -1,6 +1,10 @@
 # Post-quantum upgrade (branch `pq-upgrade` only)
 
-This file lives on the local branch `pq-upgrade`. It is not part of the scored build on `main`.
+This file lives on the branch `pq-upgrade`. It is not part of the scored build on `main`.
+
+> **Status: experimental, opt-in, not production-ready.** This is a working, tested, reviewed proof of concept. It is
+> not a production security control. Section 1.1 lists what it would take to ship each feature, and section 7 lists the
+> technical limits. Read both before turning a flag on anywhere real.
 
 ## 1. Summary
 
@@ -18,6 +22,59 @@ What did not change:
 - The default `docker-compose.yml` is untouched. Every feature is off unless its flag is on.
 
 The contract-first rule: the PQ features are additive. If a PQ step fails, delivery falls back to the classical behaviour. The HMAC header is never dropped or delayed because of a PQ error.
+
+### 1.1 Production readiness and known gaps
+
+What this branch is: each feature works end to end, is off by default, fails closed on a misconfiguration, passes its
+own tests, and went through a review gate with every blocker and major fixed. What it is not: something to turn on in
+production as is. The table rates each feature honestly.
+
+| Feature | Readiness | Why |
+|---|---|---|
+| (c) Hybrid TLS | Closest to ready | Node 26 on OpenSSL 3.5 already offers `X25519MLKEM768` by default. The flag only lets an operator pin or narrow the list. Certificates stay classical, so this protects against "record now, decrypt later", not against impersonation. |
+| (a) ML-DSA webhook signatures | Pilot only | Works, but has no key rotation, keeps the key in an environment variable, and depends on receivers adopting draft formats. Details below. |
+| (b) Offline ticket proofs | Demo only | Too large for a QR code and has no revocation. The design should change, see below. |
+| (d) ML-KEM-wrapped webhook secrets | Do not ship this design | It adds no security boundary over a plain environment KEK and adds a boot-failure mode. A KMS envelope is the right design. |
+
+Known gaps, by area:
+
+1. **No key rotation (a, b).** The key endpoint publishes only the current key. After a rotation, a delivery that was
+   signed before it and retried after it fails verification at the receiver, and every outstanding ticket proof stops
+   verifying. Needed: publish the current and previous keys with their `kid`, keep the previous one for an overlap
+   window longer than the retry schedule, and a documented rotation runbook. Not built.
+2. **Key custody (a, b, d).** Both seeds come from environment variables, so anyone who can read the process
+   environment can forge signatures and open webhook secrets. Needed: a KMS, HSM or secrets manager, with signing done
+   inside it where the provider supports ML-DSA. Not built.
+3. **Feature (d) protects nothing extra.** The ML-KEM private key lives in the same process as the data it protects,
+   so an attacker who can read the database and the environment opens everything, exactly as with a symmetric KEK. It
+   also adds risk: lose the KEM seed and the app refuses to boot (on purpose, so secrets are not silently stranded).
+   Needed: replace it with a KMS envelope (AWS KMS, GCP KMS or Vault Transit). ML-KEM here shows crypto agility only.
+4. **Ticket proofs have no practical carrier and no revocation (b).** A 3.3 KB signature does not fit a QR code with
+   the ticket code, and a refunded, voided or transferred-away ticket still verifies offline. Needed: replace per-ticket
+   proofs with one signed per-event manifest of `{ticket_id, sha256(code), status}` that the scanner downloads before
+   doors open, re-signed on every change. Not built.
+5. **Receiver ecosystem (a).** Receivers need ML-DSA verification code. The `AKP` JWK shape and the hybrid TLS group
+   name are IETF drafts and may change. The 4.4 KB signature header trips proxies with a 4 KB header limit; the worker
+   falls back to HMAC-only on `431`, but a proxy that drops the request or answers another status does not trigger it.
+6. **Experimental runtime APIs.** Node marks its post-quantum WebCrypto algorithms as Stability 1.1 (Experimental),
+   which means they can change in any release. The `node:crypto` KEM functions are typed through `as any` casts because
+   `@types/node` does not cover them yet. Needed: pin the Node image digest and run `scripts/pq-probe.mjs` in CI on
+   every image bump.
+7. **Single-instance assumptions.** The 2,000-entry proof LRU and the boot-time DEK check assume one app process. With
+   several instances the DEK row is shared through Postgres (`insert ... on conflict do nothing`, then re-read, so two
+   first boots converge on one DEK), but the proof cache is per process and multi-instance boot is not tested.
+8. **Untested rows.** Not exercised by automated tests: a real TLS handshake negotiating `X25519MLKEM768` against a live
+   receiver, key rotation (not built), restart with flags on across a seed change (checked by hand only), a dedicated
+   integration test file for feature (d), and the load test with the flags on (T11-47). The p95 numbers in the README
+   are for the scored build with the flags off.
+9. **Scope of the quantum threat.** Gatehouse's original cryptography is HMAC-SHA256, AES and SHA-256, which quantum
+   computers only weaken by a square-root factor. The one part a quantum computer actually breaks is classical TLS key
+   exchange, which (c) covers and Node already does by default. Features (a) and (b) add a new capability (public,
+   offline verifiability), not a fix for a quantum weakness. Nothing on `main` was quantum-broken.
+
+Order of work to make this production-worthy: (1) rotation with an overlap window, (2) seeds into a KMS or secrets
+manager, (3) replace (d) with a KMS envelope, (4) replace (b) with a signed per-event manifest, (5) the flags-on load
+test and a TLS handshake test.
 
 ## 2. Threat model
 
