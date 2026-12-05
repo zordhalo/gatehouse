@@ -6,6 +6,7 @@ import type { Sql } from './db.ts';
 import { AppError, errorBody } from './errors.ts';
 import { installAccess, type AccessDeps } from './http/access.ts';
 import { BAD_BODY } from './http/validate.ts';
+import multipart from '@fastify/multipart';
 import { registerRoutes } from './routes/index.ts';
 
 export interface AppCtx { cfg: Config; sql: Sql; cursorKey: Buffer; access: AccessDeps }
@@ -64,6 +65,9 @@ export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {
   app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => {
     done(null, (body as Buffer).length === 0 ? undefined : BAD_BODY);
   });
+  // multipart/form-data is streamed (not buffered, so bodyLimit doesn't apply); each file route reads its one
+  // `file` part with its own size limit only after auth and resource checks. Over the limit -> 413.
+  await app.register(multipart, { throwFileSizeLimit: true, limits: { files: 1, fields: 10, parts: 20, fieldSize: 1024 } });
 
   app.setNotFoundHandler((_req, reply) => {
     reply.code(404).send(errorBody('not_found', 'Resource not found'));

@@ -56,7 +56,7 @@ export function instant(o: Record<string, unknown>, k: string, opts: Opt & { nul
 export const isoZ = (d: Date | string | null | undefined) => (d == null ? null : new Date(d).toISOString());
 
 // ASCII-only (D51): lower() is deterministic and there are no homograph or normalisation cases.
-const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+export const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 export function email(o: Record<string, unknown>, k = 'email'): string {
   const v = str(o, k, { max: 254 })!;
   if (!EMAIL.test(v)) throw validation(`${k} is invalid`);

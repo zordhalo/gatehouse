@@ -171,7 +171,7 @@ export async function setupTenant(o: { secondOwner?: boolean } = {}) {
 /** Run SQL in the db container (for invariants the API cannot show). */
 export function psql(query: string): string {
   return execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'gatehouse', '-d', 'gatehouse', '-tAc', query], {
-    encoding: 'utf8',
+    encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
   }).trim();
 }
 
@@ -285,7 +285,7 @@ export function orgInvariants(orgId: string): string[] {
     union all select id from ledger where org_id='${orgId}'
     union all select k.id from tickets k join events e on e.id = k.event_id where e.org_id='${orgId}'`).split('\n').filter(Boolean));
   const out = execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'gatehouse', '-d', 'gatehouse', '-At', '-f', '-'], {
-    encoding: 'utf8',
+    encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
     input: readFileSync('scripts/check-invariants.sql', 'utf8'),
   });
   return out.split('\n').filter((l) => l.trim() && l.split('|').some((f) => ids.has(f)));

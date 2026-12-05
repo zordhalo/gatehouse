@@ -6,6 +6,8 @@ import { holds } from '../orders/core.ts';
 import { orderRoutes } from '../orders/routes.ts';
 import { orgRoutes } from '../orgs/routes.ts';
 import { refundRoutes } from '../refunds/routes.ts';
+import { attendeeRoutes } from '../attendees/routes.ts';
+import { coverRoutes } from '../covers/routes.ts';
 import { waitlistRoutes } from '../waitlist/routes.ts';
 import { healthRoutes } from './health.ts';
 
@@ -17,5 +19,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppCtx) {
   orderRoutes(app, ctx);
   refundRoutes(app, ctx);
   waitlistRoutes(app, ctx);
+  attendeeRoutes(app, ctx);
+  coverRoutes(app, ctx);
   holds.seconds = ctx.cfg.orderHoldSeconds;
 }
