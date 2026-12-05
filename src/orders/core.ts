@@ -48,13 +48,13 @@ export const lockTypes = (tx: Tx, ids: string[]) =>
 
 /** Outbox: one event row plus one delivery per subscribed webhook, only if somebody listens. */
 /**
- * Webhooks that receive `type` for an event of `eventId`, decided now, "when the event fires" (Addendum A, D89):
- * owner-created hooks always; a lead's hook only while its creator is an owner or leads the event's team (any
- * ancestor-or-self lead role). KEY SHARE: a concurrent webhook DELETE waits for this transaction.
+ * Webhooks that receive `type` for an event of `eventId`, decided now, "when the event fires" (Addendum A, D89 as
+ * tightened by the gate): a hook gets everything while its creator is an owner, only led events while its creator leads
+ * the event's team (any ancestor-or-self lead role), and nothing once its creator is neither (demoted or removed). KEY SHARE: a concurrent webhook DELETE waits for this transaction.
  */
 const subscribers = (tx: Tx, orgId: string, type: string, eventId: string) => tx`
   select w.id from webhooks w where w.org_id = ${orgId} and ${type} = any(w.events)
-    and (not w.lead_scoped
+    and (w.created_by is null -- legacy hooks (before teams), all created by owners
       or exists (select 1 from memberships m where m.org_id = w.org_id and m.user_id = w.created_by and m.role = 'owner')
       or exists (select 1 from events e join teams t on t.id = e.team_id
                    join team_memberships tm on tm.org_id = w.org_id and tm.team_id = any(t.path) and tm.role = 'lead'

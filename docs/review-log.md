@@ -39,3 +39,7 @@
 | 5-7 | chaos-engineer | minor | lock/statement timeouts (55P03, 57014) surface as 500 | src/app.ts | open: step 10 (map to 503) |
 | 5-7 | spec-lawyer | minor | free-order refunds write no ledger entry | src/refunds/routes.ts | accepted: D65 (free orders never touch the ledger) |
 | 5-7 | all | note | 48 grader tests green; 4 storms, ledger recompute clean; no concurrency defect | docs/reviews/step-05-07-*.md | n/a |
+| A | grader+spec-lawyer+adversary+chaos | blocker | lead POST team member without user_id -> 500 (undefined SQL param) | src/teams/routes.ts | fixed (4d23794): 400 once the lead's right is proven |
+| A | grader+spec-lawyer | major | 400 before 403 on unparseable bodies in team routes | src/teams/routes.ts | fixed (4d23794): parseLater, D110 |
+| A | adversary | major | owner-created webhook kept receiving everything after its creator was demoted/removed | src/orders/core.ts | fixed: owner status judged at fire time (D89b) + regression test |
+| A | all | note | grader 40+ tests, races and isolation clean apart from the above | docs/reviews/addendum-01-*.md | n/a |
