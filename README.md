@@ -2,6 +2,24 @@
 
 Multi-tenant event ticketing backend. Organisations publish events and sell tickets, attendees buy, staff check people in. REST/JSON API on port 8080 under `/api`. Built solo for the Harness Hackathon (Dec 5, 2026) with Claude Code. How the build was harnessed: [HARNESS.md](HARNESS.md). Judgment calls where the spec was silent: [DECISIONS.md](DECISIONS.md).
 
+## Post-quantum upgrade (bonus branch, not part of the scored build)
+
+A post-quantum upgrade was built after the scored build was frozen, on the branch
+[`pq-upgrade`](https://github.com/zordhalo/gatehouse/tree/pq-upgrade). It is never merged into `main`, every feature is
+off by default, and with the flags off the full suite proves the scored contract is unchanged. With the flags on
+(`docker-compose.pq.yml`, seeds from the environment) it adds:
+
+- **ML-DSA-65 webhook signatures** (FIPS 204) next to the unchanged HMAC header, bound to the subscription, plus a public
+  key set at `GET /api/.well-known/gatehouse-webhook-keys`.
+- **Offline-verifiable ticket proofs**: a door scanner can check a ticket's authenticity with the public key and no database.
+- **Hybrid post-quantum TLS** (`X25519MLKEM768`) for outbound webhooks, never without a classical fallback.
+- **Webhook secrets encrypted at rest**: AES-256-GCM under a DEK wrapped with an ML-KEM-768 (FIPS 203) shared secret.
+
+The honest threat model (this app had no asymmetric cryptography to break; what quantum computers threaten here is TLS
+key exchange and the lack of public verifiability), verified APIs, receiver guide and limits are in
+[docs/POST-QUANTUM.md](https://github.com/zordhalo/gatehouse/blob/pq-upgrade/docs/POST-QUANTUM.md) on that branch. It went
+through its own review gate (cryptographer, adversary, spec lawyer): 0 blockers, every major fixed.
+
 ## Quick start
 
 ```bash
