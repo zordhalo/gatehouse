@@ -84,7 +84,7 @@ src/orders/serialize.ts      publicOrder, publicTicket (no code), buyerTicket (w
 src/orders/guards.ts         publishedEvent (preValidation, 404), orderAccess (preValidation: loads order+caller role)
 src/orders/routes.ts         the 7 routes
 src/webhooks/outbox.ts       emit(sql, orgId, type, data); emitMany arrives in step 05
-src/http/errors.ts           (change) map pg 23514 on tt_no_oversell to 409 sold_out as a last-resort safety net
+src/errors.ts                (change) map pg 23514 on tt_no_oversell to 409 sold_out as a last-resort safety net
 src/server.ts                (change) start sweeper after migrations, stop on SIGTERM
 src/events/routes.ts         (change, step 03 file) call sweepEvent(eventId) at the top of public + org event detail
                              and ticket-type GET so `remaining` is exact the instant a hold lapses

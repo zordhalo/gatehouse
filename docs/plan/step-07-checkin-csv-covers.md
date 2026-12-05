@@ -70,7 +70,7 @@ src/attendees/routes.ts        GET .../attendees, GET .../attendees.csv, POST ..
 src/attendees/importCsv.ts     importTx(): the all-or-nothing transaction
 src/attendees/exportCsv.ts     streaming export generator
 src/covers/routes.ts           PUT /orgs/{orgId}/events/{eventId}/cover, GET /events/{eventId}/cover
-src/http/errors.ts             (change if needed) multipart 413/400 mappings
+src/errors.ts                  (change if needed) multipart 413/400 mappings
 src/orders/serialize.ts        (change) attendeeRow serializer
 tests/
   checkin.test.ts              T07-01..08
