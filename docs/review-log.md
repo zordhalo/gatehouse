@@ -43,3 +43,5 @@
 | A | grader+spec-lawyer | major | 400 before 403 on unparseable bodies in team routes | src/teams/routes.ts | fixed (4d23794): parseLater, D110 |
 | A | adversary | major | owner-created webhook kept receiving everything after its creator was demoted/removed | src/orders/core.ts | fixed: owner status judged at fire time (D89b) + regression test |
 | A | all | note | grader 40+ tests, races and isolation clean apart from the above | docs/reviews/addendum-01-*.md | n/a |
+| B | grader+spec-lawyer | none | 73 grader tests green; 40-user mixed stress, invariants clean | docs/reviews/addendum-02-grader*.md, -spec-lawyer.md | n/a |
+| B | spec-lawyer | minor | S-1..S-8 (idempotency vs invalid code order, /me/orders shape, seat label formula guard, docs) | various | accepted and documented (D112); transfer code leak fixed earlier (D108b) |
