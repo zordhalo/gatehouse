@@ -75,8 +75,14 @@ export async function webhookLoop({ cfg, sql, log }: BgCtx, signal: AbortSignal)
               from due where d.id = due.id returning d.id, d.event_id, d.webhook_id, d.attempts)
           select upd.*, w.url, w.secret, e.type, e.data, e.created_at as event_created_at
           from upd join webhooks w on w.id = upd.webhook_id join webhook_events e on e.id = upd.event_id`;
-        for (const d of due) {
-          const p: Promise<void> = deliver(d).finally(() => inFlight.delete(p));
+        // Parallel across webhooks, in emit order within one webhook (refunds before event.cancelled).
+        const byHook = new Map<string, any[]>();
+        for (const d of [...due].sort((a, b) => +new Date(a.event_created_at) - +new Date(b.event_created_at))) {
+          (byHook.get(d.webhook_id) ?? byHook.set(d.webhook_id, []).get(d.webhook_id)!).push(d);
+        }
+        for (const list of byHook.values()) {
+          const p: Promise<void> = list.reduce((chain: Promise<void>, d) => chain.then(() => deliver(d)), Promise.resolve())
+            .finally(() => inFlight.delete(p));
           inFlight.add(p);
         }
       }

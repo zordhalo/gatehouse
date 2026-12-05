@@ -39,7 +39,7 @@ export const lockTypes = (tx: Tx, ids: string[]) =>
 
 /** Outbox: one event row plus one delivery per subscribed webhook, only if somebody listens. */
 export async function emit(tx: Tx, orgId: string, type: string, data: unknown) {
-  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events)),
+  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events) for key share),
     ev as (insert into webhook_events (org_id, type, data)
            select ${orgId}, ${type}, ${tx.json(data as any)} where exists (select 1 from subs) returning id)
     insert into webhook_deliveries (event_id, webhook_id) select ev.id, subs.id from ev, subs`;
@@ -49,7 +49,7 @@ export async function emit(tx: Tx, orgId: string, type: string, data: unknown) {
 export async function emitMany(tx: Tx, orgId: string, type: string, datas: unknown[]) {
   if (!datas.length) return;
   const docs = datas.map((d) => JSON.stringify(d));
-  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events)),
+  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events) for key share),
     ev as (insert into webhook_events (org_id, type, data)
            select ${orgId}, ${type}, u.d::jsonb from unnest(${docs}::text[]) with ordinality as u(d, n)
             where exists (select 1 from subs) order by u.n returning id)

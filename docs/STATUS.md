@@ -17,12 +17,12 @@ after each commit.
 
 | Field | Value |
 |---|---|
-| Current step | 7 check-in/CSV/covers: code + 51 tests committed (WIP), 37/51 green; then step 4 gate results, then 5-7 gate, step 8 |
-| Last green commit | d6e02ba feat(step6): 378 pass / 2 skip, slow 10/10 |
+| Current step | Addendum A (teams): plan ready at docs/plan/step-A1-teams.md, phase 0 done; next phase 1 foundation |
+| Last green commit | feat(step8): 537 pass / 25 skipped (main stack), webhooks + slow 63/63 on test stack |
 | Stack running | yes, `docker compose up -d --build`, health 200 in ~8 s |
 | Open blockers/majors | none |
-| Addenda received | none |
-| Next action | Fix step 7 failures: (1) `filePart` in src/attendees/routes.ts uses req.file(); a 2nd file part is silently ignored, switch to iterating req.parts() so FilesLimitError -> 413 (T07-37, csv 413 row); (2) `?q[]=x` must be 400 in attendees (reject any query key starting `q[`) (T07-13); (3) T07-16 test expects 32-char codes, ours are 64 hex: relax test to >= 32; (4) T07-17 'quoted' variant has a newline in the name, we reject control chars (T07-19): make that variant expect an error row; (5) conc tests hit ENOBUFS in tests/helpers psql (maxBuffer now raised, rerun). Then rerun full suite + slow, commit fix(step7), read docs/reviews/step-04-*.md (gate agent was running), launch steps 5-7 review gate, step 8 webhooks. Root seed.json is a reviewer artifact: do not commit. |
+| Addenda received | A (teams) at 12:59 ET: raw + analysis docs/addenda/01-teams.md, research docs/research/addendum-01/ |
+| Next action | Execute docs/plan/step-A1-teams.md phase 1 (foundation) with T1/T2 test agents in parallel; then step 9 load + step 10 docs. Open minors: lock/statement timeout -> 503 (step 10) |
 
 ## Step log
 
@@ -35,8 +35,8 @@ after each commit.
 | 4 orders | done 13:25 | feat(step4) | 60 new (orders, payments, reads, conc, slow) | gate running | invariants script I1-I6 |
 | 5 refunds/ledger | done | 84c97dc | 51 new | gate not yet run | D64-D68 |
 | 6 waitlist | done | d6e02ba | 44 new | gate not yet run | D69-D70 |
-| 7 check-in/CSV/covers | WIP | see log | 51 new, 37 green | | D71-D75 |
-| 8 webhooks | todo | | | | |
+| 7 check-in/CSV/covers | done | 1376286 | 51 + 48 grader | gate: 1 blocker + 1 major fixed (721eb25) | D71-D75 |
+| 8 webhooks | done | see log | 53 + SSRF unit | gate pending (with addendum gate) | D77-D80 |
 | 9 load | todo | | | | |
 | 10 hardening/docs | todo | | | | |
 | 11 post-quantum | todo (after freeze) | | | | |
