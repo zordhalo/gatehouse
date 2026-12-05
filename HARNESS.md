@@ -98,6 +98,15 @@ Times are commit times where a gate has none of its own. Gate reports carry the 
 | A: Teams (nested teams, team-scoped event access, leads) | 12:59 ET (raw text committed alone as `c754d87`) | Merged ~14:15 ET (see git log `feat(addendum-01)`) | ~76 min | Built in parallel lanes: builder (schema, scope, visibility, leads, webhook fan-out), B1 (team routes), T1/T2 (test suites, 145 tests), D1 (docs); 703-test suite green on a fresh boot. Gap analysis and plan at 13:10 (`2460345`). Adds routes, `team_id` on events, three error codes (`team_too_deep`, `team_cycle`, `team_not_empty`) and changes the access rule on every event-scoped route, refunds, the ledger and webhooks. 46 rules classified into checklist section `ADD-1`. Changed base rules are listed in `docs/research/addendum-01/03-spec-lawyer.md` section 2. |
 | B: Promo codes, fees and tax, reserved seats, transfers | 14:00 ET (raw text committed alone as `c378bdb`) | Merged ~14:40 ET (`4d23794`, `8ff1f00`) | ~40 min | Four research agents (pricing, promo, seats, transfers + spec lawyer) then parallel lanes: builder (migration 010, pricing, core wiring), three module agents (`src/promo`, `src/seats`, `src/tickets`), two test writers (128 tests). Full suite 866 pass + 41 test-stack tests; fresh boot 3 s. |
 
+## After the freeze: post-quantum branch
+
+Step 11 of the plan ([docs/plan/step-11-post-quantum.md](docs/plan/step-11-post-quantum.md)) ran after the scored build
+was finished, with the same harness: an API probe on the runtime image first, a test-writer subagent and a docs
+subagent in parallel with the build, flags-off and flags-on regression runs, and a three-persona review gate
+(cryptographer, adversary, spec lawyer) whose six majors were all fixed before the push. The work lives only on the
+[`pq-upgrade`](https://github.com/zordhalo/gatehouse/tree/pq-upgrade) branch and is not merged into `main`; the
+README's "Post-quantum upgrade" section summarises it.
+
 ## Guardrails that mattered
 
 Each of these was caught by a rule in `CLAUDE.md`, a test written first, or a reviewer, and not by luck:
