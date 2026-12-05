@@ -200,7 +200,23 @@ Last recorded results are in [docs/STATUS.md](docs/STATUS.md). The review report
 
 `npm run seed` builds the load dataset through the public API (1 org, 100 published events, 10,000 tickets, 5,000 payment ledger entries) and writes `scripts/.seed.json` (gitignored, holds bearer tokens). `npm run load` then drives each measured route at 50 connections and prints exact p50, p95 and p99. It exits 1 on any p95 of 500 ms or more, any 5xx or any transport error.
 
-<!-- P95_TABLE -->
+Measured 2026-12-05 ~14:20 ET on a laptop (Apple Silicon, 16 GB, Docker via Colima), after `npm run seed` (1 org,
+100 published events, 5,000 paid 2-ticket orders = 10,000 tickets and 5,000 ledger entries) and `VACUUM (ANALYZE)`,
+with `npm run load`: 50 concurrent connections, 15 s per route after a 2 s warm-up, default list `limit`, as the org owner.
+
+| route | requests | p50 ms | p95 ms | p99 ms | non-2xx |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| public event list | 61238 | 11.3 | 18.8 | 32.2 | 0 |
+| public event detail | 129852 | 4.7 | 11.2 | 25.2 | 0 |
+| order detail | 123721 | 5.3 | 11.5 | 18.1 | 0 |
+| org order list | 49834 | 13.9 | 23.4 | 35.4 | 0 |
+| attendee list | 55324 | 11.0 | 27.5 | 51.7 | 0 |
+| ledger | 65228 | 10.9 | 18.2 | 26.2 | 0 |
+| order creation | 13506 | 48.2 | 104.4 | 145.8 | 0 |
+
+Every route is well under the 500 ms p95 budget. Team-filtered lists (staff in teams) add one indexed predicate on
+`events.team_id`; the research measurement of those queries on the same dataset was under 2 ms each
+(docs/research/addendum-01/01-data-model.md, Perf notes).
 
 ## Teams (Addendum A)
 

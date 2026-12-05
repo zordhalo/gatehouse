@@ -17,12 +17,12 @@ after each commit.
 
 | Field | Value |
 |---|---|
-| Current step | Addendum A (teams): plan ready at docs/plan/step-A1-teams.md, phase 0 done; next phase 1 foundation |
-| Last green commit | feat(step8): 537 pass / 25 skipped (main stack), webhooks + slow 63/63 on test stack |
+| Current step | 10 hardening/docs; addendum A + step 8 review gate running |
+| Last green commit | feat(addendum-01) 0d843db: 678 pass / 25 skipped on a fresh boot; step 9 load all p95 < 105 ms; storm OK; restarts OK |
 | Stack running | yes, `docker compose up -d --build`, health 200 in ~8 s |
 | Open blockers/majors | none |
 | Addenda received | A (teams) at 12:59 ET: raw + analysis docs/addenda/01-teams.md, research docs/research/addendum-01/ |
-| Next action | Execute docs/plan/step-A1-teams.md phase 1 (foundation) with T1/T2 test agents in parallel; then step 9 load + step 10 docs. Open minors: lock/statement timeout -> 503 (step 10) |
+| Next action | Process addendum-01 gate reports (docs/reviews/addendum-01-*.md); step 10 sweep (chat logs, secret scan, final README check); final push before 18:50 ET; draft submission email (never send). |
 
 ## Step log
 
@@ -37,7 +37,7 @@ after each commit.
 | 6 waitlist | done | d6e02ba | 44 new | gate not yet run | D69-D70 |
 | 7 check-in/CSV/covers | done | 1376286 | 51 + 48 grader | gate: 1 blocker + 1 major fixed (721eb25) | D71-D75 |
 | 8 webhooks | done | see log | 53 + SSRF unit | gate pending (with addendum gate) | D77-D80 |
-| 9 load | todo | | | | |
+| 9 load | done | see log | load table in README, storm OK, kill -9/db restart/graceful stop OK | | |
 | 10 hardening/docs | todo | | | | |
 | 11 post-quantum | todo (after freeze) | | | | |
 
