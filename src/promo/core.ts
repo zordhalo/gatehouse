@@ -54,12 +54,6 @@ export async function releaseFor(tx: Tx, orders: { promo_code_id: string | null 
     from unnest(${ids}::text[], ${ids.map((i) => n.get(i)!)}::int[]) as v(id, n) where p.id = v.id`;
 }
 
-/** Per-unit discount in cents; fees are never discounted. 0 when the ticket type is not eligible. */
-export function unitDiscount(p: Promo | null, priceCents: number, ttId: string): number {
-  if (!p || (p.ttIds.length && !p.ttIds.includes(ttId))) return 0;
-  return p.discount_type === 'percent' ? Math.floor((priceCents * p.discount_value) / 100) : Math.min(p.discount_value, priceCents);
-}
-
 export const promoDto = (p: any) => ({
   id: p.id, code: p.code, discount_type: p.discount_type, discount_value: Number(p.discount_value),
   max_redemptions: p.max_redemptions ?? null, redemptions: p.redemptions, ticket_type_ids: p.ticket_type_ids,

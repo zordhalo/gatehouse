@@ -1,5 +1,5 @@
 // The only code that moves inventory. Global lock order everywhere:
-//   idempotency row -> events -> orders -> ticket_types (id asc) -> tickets / waitlist / rest.
+//   idempotency row -> events -> orders -> promo codes (id asc) -> ticket_types (id asc) -> seats -> tickets / waitlist / rest.
 // Every function that takes `tx` assumes it runs inside sql.begin.
 import type { Sql, Tx } from '../db.ts';
 import { err } from '../errors.ts';
