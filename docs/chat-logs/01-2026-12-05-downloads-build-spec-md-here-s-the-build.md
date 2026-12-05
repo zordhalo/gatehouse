@@ -2,7 +2,7 @@
 
 Scrubbed export. Included: the human's typed prompts, assistant text, one line per tool call (name and short description), the model per turn. Omitted: thinking, system prompts, injected context and memory files, tool results, hook output, account ids, subagent-internal traffic. Secrets, emails and home paths are redacted.
 
-Start 2026-12-05 10:47:58 ET, end 2026-12-05 14:56:21 ET. Models: claude-opus-5-5.
+Start 2026-12-05 10:47:58 ET, end 2026-12-05 15:44:41 ET. Models: claude-opus-5-5.
 
 ---
 
@@ -3703,3 +3703,62 @@ The clone boots to health in 3 seconds; Docker's layer cache makes the build nea
 ## assistant (claude-opus-5-5)
 
 > tool: Bash — Restore main stack; export chat logs; scrub check
+
+## assistant (claude-opus-5-5)
+
+The scrub check is clean. Doing my own final read for the things automated scrubbing can miss: emails, home-directory paths, the Luma token, and private names.
+
+> tool: Bash — Manual scrub review of the export
+
+## assistant (claude-opus-5-5)
+
+> tool: Bash — Manual scrub review of the export
+
+## assistant (claude-opus-5-5)
+
+> tool: Write — ~/zGithub/gatehouse/docs/chat-logs/README.md
+
+## assistant (claude-opus-5-5)
+
+> tool: Bash — Final scrub check, commit and push chat logs
+
+## assistant (claude-opus-5-5)
+
+The build is submitted-ready. The final commit `5eb7f76` was pushed at 14:56 ET, about four hours before the 19:00 freeze, and the repo is public.
+
+**What's in it**
+- **The full spec:** auth, orgs, events, orders, payments, refunds and the ledger, the waitlist, check-in, CSV import and export, covers, and webhooks.
+- **Addendum A (teams):** all 46 checklist rows built; 45 are ticked with tests, the last is a "the original spec still applies" statement.
+- **Addendum B (promo codes, fees and tax, reserved seats, transfers):** all 84 rows built; 83 are ticked with tests, the last is the same kind of statement.
+- **Review gates:** every blocker and major they found is fixed or accounted for.
+
+**Last checks, run on a fresh clone of the public repo**
+- **Boot:** `docker compose up` reached health in 3 seconds. Docker's build cache was warm, so a grader's first build will take longer.
+- **Tests:** the full suite gave 942 pass and 0 fail. The 27 skips are webhook-delivery and slow tests that only run on the short-hold test stack, where they pass 41 of 41.
+- **Load:** p95 is at most 153 ms on every measured route at 50 connections, against the spec's 500 ms limit.
+
+**Chat logs:** `docs/chat-logs/` holds a scrubbed export of the build session, keeping only prompts, replies and one line per tool call. The scrub check passed, and I read your prompts myself. The Luma `?tk=` token from your first prompt is redacted. The only email address left is the organiser's, and no home paths or private names appear.
+
+**For you to do:** send the email from `~/Desktop/gatehouse-submission-email.txt` (a copy is in `docs/submission-email.txt`) to pierresarrailh@gmail.com. Check the subject line before sending: it uses "Lucas Krawczak" as the name. I haven't sent anything.
+
+Every commit after this one pushes the speed score's timestamp later, so I'd stop committing to `main` now. The post-quantum step 11 can still happen on a local branch after the freeze if you want it.
+
+## user
+
+do the chat logs and fresh clone check now
+
+## assistant (claude-opus-5-5)
+
+Both were done a few minutes ago: the chat logs are in commit `5eb7f76`, and the fresh-clone check passed on `387e5c0`. I'll redo both now. The clone check will run against the actual final commit, and the export will pick up the turns since 14:56. That means one more commit, a few minutes later.
+
+> tool: Bash — Fresh clone of final commit: boot, health, full suite
+
+## assistant (claude-opus-5-5)
+
+> tool: Bash — Test-stack suites on the clone; restore main
+
+## assistant (claude-opus-5-5)
+
+Now the chat-log re-export, so it includes everything up to this point. Then the scrub check, my own read, and the commit.
+
+> tool: Bash — Re-export chat logs, scrub, manual checks
