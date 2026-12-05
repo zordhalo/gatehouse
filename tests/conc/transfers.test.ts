@@ -73,7 +73,7 @@ test('ADD-2.C.10 one holder fires 10 transfers of one ticket at once: one winner
   noServerError(rs);
   assert.deepEqual(histogram(rs), { '200': 1, '404:not_found': 9 });
   assert.equal(ticketDb(f.tickets[0]!.id).split('|')[2], '1');
-  assert.equal(psql(`select count(*) from tickets where code='${rs.find((r) => r.status === 200)!.body.ticket.code}'`), '1');
+  assert.equal(rs.find((r) => r.status === 200)!.body.ticket.code, undefined, 'no new code for the old holder');
   clean(f.t.org.id);
 });
 

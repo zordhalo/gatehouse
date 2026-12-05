@@ -9,6 +9,9 @@ import {
 
 const strip = (k: any) => { const { code, holder_email, transfer_count, ...rest } = k; return rest; };
 
+/** The ticket's current code, straight from the DB (the transfer response deliberately omits it). */
+const codeOf = (ticketId: string) => psql(`select code from tickets where id = '${ticketId}'`);
+
 test('ADD-2.4.1 GET ticket: holder 200 with code; everyone else 404; no token 401', async () => {
   const f = await transferFixture(1);
   const k = f.tickets[0];
@@ -34,8 +37,9 @@ test('ADD-2.4.2 transfer: new code, count 1, holder changed, id/order/amounts un
   assert.equal(t.id, k.id);
   assert.equal(t.holder_email.toLowerCase(), to.toLowerCase());
   assert.equal(t.transfer_count, 1);
-  assert.notEqual(t.code, k.code);
-  assert.ok(typeof t.code === 'string' && t.code.length >= 32);
+  assert.equal(t.code, undefined, 'the old holder never sees the new code (D108)');
+  assert.notEqual(codeOf(k.id), k.code, 'a new code was issued');
+  assert.ok(codeOf(k.id).length >= 32);
   assert.deepEqual(strip(t), strip(k), 'order, seat, type, status and what it cost stay as they were');
   assert.equal(ticketDb(k.id), `valid|${to}|1`);
 });
@@ -122,7 +126,7 @@ test('ADD-2.4.10 the old code stops working at once (404); the new code checks i
   const k = f.tickets[0];
   const r = await transfer(f.buyer.token, k.id, newEmail());
   expectError(await checkIn(f.t.staff.token, f.t.org.id, f.event.id, k.code), 404, 'not_found');
-  expectStatus(await checkIn(f.t.staff.token, f.t.org.id, f.event.id, r.body.ticket.code), 200);
+  expectStatus(await checkIn(f.t.staff.token, f.t.org.id, f.event.id, codeOf(k.id)), 200);
   assert.equal(ticketDb(k.id).split('|')[0], 'checked_in');
 });
 
@@ -150,11 +154,12 @@ test('ADD-2.4.12 buyer sees the transferred ticket in the order without a code, 
   assert.ok(!moved.code, 'no code for a ticket someone else holds');
   assert.equal(moved.holder_email.toLowerCase(), rcpt.email.toLowerCase());
   assert.equal(kept.code, f.tickets[1].code);
-  assert.ok(!g.text.includes(r.body.ticket.code), 'the new code is nowhere in the buyer view');
+  assert.equal(r.body.ticket.code, undefined, 'the transfer response never shows the new code to the old holder');
+  assert.ok(!g.text.includes(codeOf(f.tickets[0].id)), 'the new code is nowhere in the buyer view');
   assert.ok(!g.text.includes(f.tickets[0].code), 'nor the old one');
   const orders = await api('GET', '/me/orders?limit=100', { token: f.buyer.token });
   expectStatus(orders, 200);
-  assert.ok(!orders.text.includes(r.body.ticket.code), 'no new code in /me/orders');
+  assert.ok(!orders.text.includes(codeOf(f.tickets[0].id)), 'no new code in /me/orders');
   const mo = orders.body.items.find((o: any) => o.id === f.order.id);
   if (Array.isArray(mo.tickets)) {
     const m2 = mo.tickets.find((k: any) => k.id === f.tickets[0].id);
@@ -172,7 +177,7 @@ test('ADD-2.4.13 org owner and staff see the current holder and the new code in 
     expectStatus(a, 200);
     const row = a.body.items.find((x: any) => x.id === f.tickets[0].id || x.ticket_id === f.tickets[0].id);
     assert.equal(row.holder_email.toLowerCase(), to.toLowerCase());
-    assert.equal(row.code, r.body.ticket.code);
+    assert.equal(row.code, codeOf(f.tickets[0].id));
   }
   const csv = parseCsv((await exportCsv(f.t.owner.token, f.t.org.id, f.event.id)).text);
   const ei = csv[0]!.indexOf('email');

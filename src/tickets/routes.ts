@@ -52,7 +52,7 @@ export function ticketRoutes(app: FastifyInstance, { sql }: AppCtx) {
       if (!u) throw new Error('transfer update matched no row'); // unreachable: row is locked and re-checked
       await emit(tx, ev.org_id, 'ticket.transferred',
         { ticket: ticketDto(u, false), from_email: t.holder_email, to_email: u.holder_email }, ev.id);
-      return { ticket: ticketDto(u) };
+      return { ticket: ticketDto(u, false) }; // the caller is no longer the holder: never their new code (D108)
     });
   });
 }
