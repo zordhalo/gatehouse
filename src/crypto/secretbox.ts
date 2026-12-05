@@ -58,6 +58,14 @@ export async function initSecretbox(sql: Sql, cfg: { webhookSecretEncryption: bo
   } catch {
     throw new Error('GATEHOUSE_PQ_KEM_SEED cannot unwrap the stored DEK (wrong seed)');
   }
+  // Review gate follow-up to C3: a usable DEK is not enough. If sealed rows exist, the DEK must open one of them;
+  // otherwise (DEK row lost or replaced) every such webhook would fail silently forever. Refuse to boot instead.
+  const [w] = await sql`select id, secret, secret_enc from webhooks where secret_enc is not null order by id limit 1`;
+  if (w) {
+    try { secretOf(w as any); } catch {
+      throw new Error('Encrypted webhook secrets cannot be opened with the current key (DEK replaced or lost); restore the matching GATEHOUSE_PQ_KEM_SEED and app_config row');
+    }
+  }
 }
 
 /** Seal one webhook secret: iv || tag || ct, bound to the webhook id (AAD) so ciphertexts can't be swapped between rows. */

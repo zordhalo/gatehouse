@@ -57,3 +57,4 @@
 | 11 | cryptographer | minor | lenient base64url seed decoding (C6) | src/config.ts | fixed: strict decode, exact length |
 | 11 | spec-lawyer | minor | doc drift, missing DECISIONS entries, matrix rows without tests | docs | fixed docs + D-Q9; untested rows listed in POST-QUANTUM.md section 9 |
 | A | grader test | minor | G55 asserted a legitimate add-first order was a bypass (flaky) | docs/reviews/addendum-01-grader.test.ts | corrected on pq-upgrade only (main unchanged after freeze) |
+| 11 | adversary (follow-up) | major | a lost/replaced DEK row let boot succeed while sealed rows became permanently unreadable | src/crypto/secretbox.ts | fixed: boot verifies the DEK opens an existing sealed row, else refuses (checked end to end) |
