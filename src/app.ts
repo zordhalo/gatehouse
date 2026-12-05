@@ -1,0 +1,79 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import sjson from 'secure-json-parse';
+import type { Config } from './config.ts';
+import type { Sql } from './db.ts';
+import { AppError, errorBody } from './errors.ts';
+import { installAccess, type AccessDeps } from './http/access.ts';
+import { BAD_BODY } from './http/validate.ts';
+import { registerRoutes } from './routes/index.ts';
+
+export interface AppCtx { cfg: Config; sql: Sql; cursorKey: Buffer; access: AccessDeps }
+
+// Never log bodies, SQL params, tokens or card numbers.
+export const loggerOptions = (level: string) => ({
+  level,
+  redact: {
+    paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.password_hash', '*.card_number', '*.secret', '*.token', '*.token_hash', '*.code'],
+    censor: '[redacted]',
+  },
+});
+
+export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {}): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: o.logger ?? loggerOptions(ctx.cfg.logLevel),
+    disableRequestLogging: true, // FSTDEP023 warning is cosmetic; removed only in fastify@6
+    bodyLimit: 1_048_576,
+    routerOptions: { ignoreTrailingSlash: true, maxParamLength: 200 },
+    exposeHeadRoutes: false,
+    trustProxy: false,
+    requestTimeout: 30_000,
+    keepAliveTimeout: 65_000,
+    forceCloseConnections: 'idle',
+    genReqId: () => randomUUID(),
+  });
+
+  // Parsers never throw: a malformed body becomes BAD_BODY and the handler rejects it with 400 only
+  // after auth and resource checks, so it can never beat a 401/404/403.
+  app.removeAllContentTypeParsers();
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = body as string;
+    if (text.trim() === '') return done(null, undefined);
+    try {
+      done(null, sjson.parse(text, undefined, { protoAction: 'error', constructorAction: 'error' }));
+    } catch {
+      done(null, BAD_BODY);
+    }
+  });
+  app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => {
+    done(null, (body as Buffer).length === 0 ? undefined : BAD_BODY);
+  });
+
+  app.setNotFoundHandler((_req, reply) => {
+    reply.code(404).send(errorBody('not_found', 'Resource not found'));
+  });
+  app.setErrorHandler((e: any, req, reply) => {
+    if (e instanceof AppError) return reply.code(e.status).send(errorBody(e.code, e.message));
+    if (e?.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || e?.statusCode === 413) {
+      return reply.code(413).send(errorBody('payload_too_large', 'Request body too large'));
+    }
+    if (typeof e?.code === 'string' && /^22/.test(e.code)) {
+      return reply.code(400).send(errorBody('validation_error', 'Invalid request')); // PG data exception
+    }
+    if (e?.validation || (e?.statusCode >= 400 && e?.statusCode < 500)) {
+      return reply.code(400).send(errorBody('validation_error', 'Invalid request'));
+    }
+    req.log.error({ errName: e?.name, errCode: e?.code, route: req.routeOptions?.url }, 'unhandled error');
+    return reply.code(500).send(errorBody('internal_error', 'Internal error'));
+  });
+
+  app.addHook('onSend', async (_req, reply, payload) => {
+    reply.header('x-content-type-options', 'nosniff');
+    if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+    return payload;
+  });
+
+  installAccess(app, ctx.access);
+  await registerRoutes(app, ctx);
+  return app;
+}

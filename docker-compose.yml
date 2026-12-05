@@ -1,0 +1,52 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: gatehouse
+      POSTGRES_DB: gatehouse
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-gatehouse} # dev-only default; the db has no published port
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - max_wal_size=1GB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gatehouse -d gatehouse"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://gatehouse:${DB_PASSWORD:-gatehouse}@db:5432/gatehouse # dev-only default
+      DB_POOL_MAX: "20"
+      PORT: "8080"
+      LOG_LEVEL: info
+      SCRYPT_LOG2_N: "14"
+      ORDER_HOLD_SECONDS: "600"
+      WEBHOOK_RETRY_BASE_SECONDS: "2"
+      WEBHOOK_ALLOWED_HOSTS: ""
+    restart: unless-stopped
+
+volumes:
+  pgdata:

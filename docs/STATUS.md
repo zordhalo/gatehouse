@@ -17,19 +17,19 @@ after each commit.
 
 | Field | Value |
 |---|---|
-| Current step | 1, skeleton (step 0 committed, gate reviews running) |
-| Last green commit | fa62627 (plans only, no app code yet) |
-| Stack running | no |
+| Current step | 2, auth and orgs (step 1 committed, gate reviews running) |
+| Last green commit | step 1 skeleton (see git log) |
+| Stack running | yes, `docker compose up -d --build`, health 200 in ~8 s |
 | Open blockers/majors | none |
 | Addenda received | none |
-| Next action | step 01 tests first, per docs/plan/step-01-skeleton.md |
+| Next action | step 02 tests first, per docs/plan/step-02-auth-orgs.md; apply step-00 Spec Lawyer findings (D21 zero-amount ledger, codes visible to holder, 11th login 429, bad ids 404) |
 
 ## Step log
 
 | Step | Status | Commit | Tests | Reviews | Notes |
 |---|---|---|---|---|---|
 | 0 harness | done 11:38 | (this commit) | 22/22 harness+helper tests | spec-lawyer, maintainer, grader running | |
-| 1 skeleton | todo | | | | |
+| 1 skeleton | done 12:10 | (this commit) | 18 unit + 6 black-box + shell rows T01-14..21,24 by hand | spec-lawyer, adversary, chaos, maintainer running | T01-22 boot race and T01-23 cut (late) |
 | 2 auth/orgs | todo | | | | |
 | 3 events | todo | | | | |
 | 4 orders | todo | | | | |
