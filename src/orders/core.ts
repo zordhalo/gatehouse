@@ -107,7 +107,7 @@ export async function releaseOrderLocked(tx: Tx, o: any, status: 'expired' | 'ca
   const items = await itemsOf(tx, o.id);
   const ids = items.map((i) => i.ticket_type_id), ns = items.map((i) => i.quantity);
   await lockTypes(tx, ids);
-  await tx`update ticket_types t set held = t.held - v.n from unnest(${ids}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
+  await tx`update ticket_types t set held = greatest(t.held - v.n, 0) from unnest(${ids}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
   for (const id of ids) await promote(tx, id);
   return { order: row!, items };
 }
@@ -151,8 +151,32 @@ export async function expireOrder(sql: Sql, id: string, wait: boolean) {
   });
 }
 
-/** Release every overdue hold of one event before selling (one indexed read when none). */
+/**
+ * Expire up to `limit` overdue pending orders (one event, or all) in ONE transaction, set-based.
+ * SKIP LOCKED: an order held by an in-flight pay/cancel/GET is expired by that request instead.
+ * Lock order: orders (id asc) -> ticket types (id asc), the global order. Returns how many expired.
+ */
+export async function expireDue(sql: Sql, eventId: string | null, limit = 500): Promise<number> {
+  return sql.begin(async (tx) => {
+    const os = eventId
+      ? await tx`select id from orders where event_id = ${eventId} and status = 'pending' and expires_at <= clock_timestamp()
+          order by id limit ${limit} for update skip locked`
+      : await tx`select id from orders where status = 'pending' and expires_at <= clock_timestamp()
+          order by id limit ${limit} for update skip locked`;
+    if (!os.length) return 0;
+    const ids = os.map((o) => o.id as string);
+    await tx`update orders set status = 'expired', updated_at = clock_timestamp() where id = any(${ids}::text[])`;
+    const per = await tx`select ticket_type_id as id, sum(quantity)::int as n from order_items
+      where order_id = any(${ids}::text[]) group by 1 order by 1`;
+    await lockTypes(tx, per.map((p) => p.id));
+    await tx`update ticket_types t set held = greatest(t.held - v.n, 0)
+      from unnest(${per.map((p) => p.id)}::text[], ${per.map((p) => p.n)}::int[]) as v(id, n) where t.id = v.id`;
+    for (const p of per) await promote(tx, p.id);
+    return ids.length;
+  });
+}
+
+/** Release every overdue hold of one event before selling or reporting `remaining` (one indexed read when none). */
 export async function sweepEvent(sql: Sql, eventId: string) {
-  const due = await sql`select id from orders where event_id = ${eventId} and status = 'pending' and expires_at <= clock_timestamp()`;
-  for (const { id } of due) await expireOrder(sql, id, true);
+  while ((await expireDue(sql, eventId)) === 500);
 }

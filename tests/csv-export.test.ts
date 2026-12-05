@@ -118,7 +118,8 @@ test('T07-30 escaping round trip through an independent RFC 4180 parser', async 
   });
   // the name content survived exactly (none of these start with a formula character)
   const got = new Set(parsed.slice(1).map((x) => x[2]));
-  for (const n of ['Smith, John', 'Say "hi" now', ' leading space', 'trailing space ', 'Émile 😀 Zoë', 'שלום עולם', '田中太郎', 'n'.repeat(200)]) assert.ok(got.has(n), `missing ${JSON.stringify(n)}`);
+  // Import trims surrounding whitespace from every cell (D73), so padded names arrive trimmed.
+  for (const n of ['Smith, John', 'Say "hi" now', 'leading space', 'trailing space', 'Émile 😀 Zoë', 'שלום עולם', '田中太郎', 'n'.repeat(200)]) assert.ok(got.has(n), `missing ${JSON.stringify(n)}`);
 });
 
 test('T07-31 export of 10,000 tickets: 10,000 data rows within 2 s', async () => {

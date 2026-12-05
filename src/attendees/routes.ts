@@ -27,9 +27,15 @@ export async function orgEvent(sql: Sql, req: FastifyRequest) {
 /** The single `file` part of a multipart request, bounded at `max` bytes (413 above it). */
 export async function filePart(req: FastifyRequest, max: number): Promise<Buffer> {
   if (!req.isMultipart()) throw validation('Expected multipart/form-data with a file field');
-  const part = await req.file({ limits: { fileSize: max, files: 1, fields: 10, parts: 20 } });
-  if (!part || part.fieldname !== 'file') throw validation('Expected multipart/form-data with a file field');
-  return part.toBuffer(); // RequestFileTooLargeError (413) past `max`
+  let buf: Buffer | undefined;
+  // parts() surfaces busboy's limits as errors: a second file is FilesLimitError (413), past `max` is 413.
+  for await (const part of req.parts({ limits: { fileSize: max, files: 1, fields: 10, parts: 20 } })) {
+    if (part.type !== 'file') continue;
+    if (part.fieldname !== 'file') { await part.toBuffer(); throw validation('Expected multipart/form-data with a file field'); }
+    buf = await part.toBuffer();
+  }
+  if (!buf) throw validation('Expected multipart/form-data with a file field');
+  return buf;
 }
 
 const attendeeDto = (t: any) => ({
@@ -63,6 +69,7 @@ export function attendeeRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx)
 
   app.get(`${base}/attendees`, member, async (req) => {
     const ev = await orgEvent(sql, req);
+    if (Object.keys(req.query as object).some((k) => k.startsWith('q['))) throw validation('q is invalid'); // q[]=x
     const q = queryStr(req.query, 'q', 100) || null; // empty = no filter
     const pc = { key: cursorKey, tag: 'attendees', scope: `${ev.id}:${q ?? ''}` };
     const { limit, after } = parsePage(req.query, pc);

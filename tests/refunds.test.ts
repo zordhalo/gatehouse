@@ -126,7 +126,8 @@ test('T05-07 orders that are not paid or partially_refunded give 409 invalid_ord
   const f = await fixture();
   const force = async (status: string) => {
     const o = await buyMore(f);
-    psql(`update orders set status='${status}' where id='${o.order.id}'`);
+    // A forced 'pending' gets a far-future hold so the sweeper never tries to release units it never held.
+    psql(`update orders set status='${status}', expires_at = now() + interval '1 day' where id='${o.order.id}'`);
     return o;
   };
   for (const status of ['pending', 'cancelled', 'expired']) {

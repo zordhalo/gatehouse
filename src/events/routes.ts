@@ -10,7 +10,7 @@ import { parsePage, toPage } from '../http/pagination.ts';
 import { bodyObject, instant, int, str } from '../http/validate.ts';
 import { ID_RE } from '../lib/ids.ts';
 import { localToUtc, validTimeZone } from '../lib/time.ts';
-import { promote } from '../orders/core.ts';
+import { promote, sweepEvent } from '../orders/core.ts';
 import { cancelEvent } from './cancel.ts';
 import { eventDto, ticketTypeDto } from './dto.ts';
 
@@ -66,6 +66,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
 
   app.get('/api/orgs/:orgId/events/:eventId', member, async (req) => {
     const e = await loadEvent(req);
+    await sweepEvent(sql, e.id); // `remaining` never counts a hold past its expires_at
     return { event: eventDto(e), ticket_types: (await ticketTypes(sql, e.id)).map(ticketTypeDto) };
   });
 
@@ -202,6 +203,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     if (!ID_RE.test(id)) throw notFound();
     const [e] = await sql`select * from events where id = ${id} and status = 'published'`;
     if (!e) throw notFound();
+    await sweepEvent(sql, id); // `remaining` never counts a hold past its expires_at
     return { event: eventDto(e), ticket_types: (await ticketTypes(sql, id)).map(ticketTypeDto) };
   });
 }

@@ -228,7 +228,6 @@ test('T04-19 body validation matrix', async () => {
     ['qty 0', line({ quantity: 0 })], ['qty -1', line({ quantity: -1 })], ['qty 1.5', line({ quantity: 1.5 })],
     ['qty "2"', line({ quantity: '2' })], ['qty null', line({ quantity: null })], ['qty true', line({ quantity: true })],
     ['qty missing', { items: [{ ticket_type_id: tt.id }] }],
-    ['qty 1001', line({ quantity: 1001 })],
     ['body null', null], ['body []', []], ['body string', 'x'],
   ];
   for (const [name, b] of bodies) {
@@ -236,6 +235,9 @@ test('T04-19 body validation matrix', async () => {
     expectError(r, 400, 'validation_error');
     assert.ok(name);
   }
+  // Over the type's limit is the specific code, not a generic 400 (spec: max_per_order_exceeded).
+  expectError(await rawOrder(buyer.token, event.id, { idem: 'k-' + uniq(), raw: JSON.stringify(line({ quantity: 1001 })) }), 400, 'max_per_order_exceeded');
+  expectError(await rawOrder(buyer.token, event.id, { idem: 'k-' + uniq(), raw: JSON.stringify(line({ quantity: 2 ** 40 })) }), 400, 'max_per_order_exceeded');
   // 1e309 is not valid-as-number in JSON.stringify output, send literally
   const huge = await rawOrder(buyer.token, event.id, { idem: 'k-' + uniq(), raw: `{"items":[{"ticket_type_id":"${tt.id}","quantity":1e309}]}` });
   assert.equal(huge.status, 400, huge.text);

@@ -27,7 +27,8 @@ function parseItems(body: unknown): Map<string, number> {
     if (typeof it !== 'object' || it === null || Array.isArray(it)) throw validation('Invalid item');
     const { ticket_type_id: id, quantity: n } = it as Record<string, unknown>;
     if (typeof id !== 'string' || id.length > 64) throw validation('Invalid ticket_type_id');
-    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1 || n > 1000) throw validation('Invalid quantity');
+    // Any positive integer: a quantity over the limit is max_per_order_exceeded (the type decides), not a 400.
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1) throw validation('Invalid quantity');
     merged.set(id, (merged.get(id) ?? 0) + n);
   }
   return merged;
