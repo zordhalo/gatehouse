@@ -179,7 +179,7 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     let orgId: string | null = null;
     if (slug !== undefined) {
       const [o] = SLUG.test(slug) ? await sql`select id from orgs where slug = ${slug}` : [];
-      if (!o) return { items: [], next_cursor: null };
+      if (!o) { parsePage(req.query, { key: cursorKey, tag: 'pub-events', scope: `none:${slug}` }); return { items: [], next_cursor: null }; } // limit/cursor still validated
       orgId = o.id;
     }
     const pc = { key: cursorKey, tag: 'pub-events', scope: orgId ?? '*' };

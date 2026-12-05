@@ -55,7 +55,8 @@ export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {
     const text = body as string;
     if (text.trim() === '') return done(null, undefined);
     try {
-      done(null, sjson.parse(text, undefined, { protoAction: 'error', constructorAction: 'error' }));
+      const v = sjson.parse(text, undefined, { protoAction: 'error', constructorAction: 'error' });
+      done(null, v === null ? BAD_BODY : v); // a JSON literal null is not an object body
     } catch {
       done(null, BAD_BODY);
     }
@@ -71,6 +72,9 @@ export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {
     if (e instanceof AppError) return reply.code(e.status).send(errorBody(e.code, e.message));
     if (e?.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || e?.statusCode === 413) {
       return reply.code(413).send(errorBody('payload_too_large', 'Request body too large'));
+    }
+    if (e?.code === '23514' && e?.constraint_name === 'tt_no_oversell') {
+      return reply.code(409).send(errorBody('sold_out', 'Not enough tickets left')); // the inventory backstop fired
     }
     if (typeof e?.code === 'string' && /^22/.test(e.code)) {
       return reply.code(400).send(errorBody('validation_error', 'Invalid request')); // PG data exception

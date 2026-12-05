@@ -1,0 +1,123 @@
+// The only code that moves inventory. Global lock order everywhere:
+//   idempotency row -> events -> orders -> ticket_types (id asc) -> tickets / waitlist / rest.
+// Every function that takes `tx` assumes it runs inside sql.begin.
+import type { Sql, Tx } from '../db.ts';
+import { err } from '../errors.ts';
+import { toIso } from '../lib/dto.ts';
+
+export const orderDto = (o: any, items: any[]) => ({
+  id: o.id, user_id: o.user_id, event_id: o.event_id, status: o.status, total_cents: Number(o.total_cents),
+  expires_at: toIso(o.expires_at), card_last4: o.card_last4 ?? null,
+  items: items.map((i) => ({ ticket_type_id: i.ticket_type_id, quantity: i.quantity, unit_price_cents: Number(i.unit_price_cents) })),
+  created_at: toIso(o.created_at), paid_at: o.paid_at ? toIso(o.paid_at) : null,
+});
+
+/** `code` only for the buyer, the holder and org members; webhooks use withCode = false. */
+export const ticketDto = (t: any, withCode = true) => ({
+  id: t.id, order_id: t.order_id ?? null, event_id: t.event_id, ticket_type_id: t.ticket_type_id,
+  holder_email: t.holder_email, holder_name: t.holder_name, ...(withCode ? { code: t.code } : {}),
+  status: t.status, checked_in_at: t.checked_in_at ? toIso(t.checked_in_at) : null,
+});
+
+export const itemsOf = (q: Sql | Tx, orderId: string) =>
+  q`select ticket_type_id, quantity, unit_price_cents from order_items where order_id = ${orderId} order by ticket_type_id`;
+export const ticketsOf = (q: Sql | Tx, orderId: string) => q`select * from tickets where order_id = ${orderId} order by seq`;
+
+/** Items for many orders in one query (no N+1). */
+export async function itemsFor(q: Sql, orderIds: string[]) {
+  const by = new Map<string, any[]>();
+  if (!orderIds.length) return by;
+  const rows = await q`select order_id, ticket_type_id, quantity, unit_price_cents from order_items
+    where order_id = any(${orderIds}::text[]) order by ticket_type_id`;
+  for (const r of rows) (by.get(r.order_id) ?? by.set(r.order_id, []).get(r.order_id)!).push(r);
+  return by;
+}
+
+/** Lock ticket type rows in id order; join UPDATEs don't promise an order, this call does. */
+export const lockTypes = (tx: Tx, ids: string[]) =>
+  tx`select id from ticket_types where id = any(${[...ids].sort()}::text[]) order by id for update`;
+
+/** Outbox: one event row plus one delivery per subscribed webhook, only if somebody listens. */
+export async function emit(tx: Tx, orgId: string, type: string, data: unknown) {
+  await tx`with subs as (select id from webhooks where org_id = ${orgId} and ${type} = any(events)),
+    ev as (insert into webhook_events (org_id, type, data)
+           select ${orgId}, ${type}, ${tx.json(data as any)} where exists (select 1 from subs) returning id)
+    insert into webhook_deliveries (event_id, webhook_id) select ev.id, subs.id from ev, subs`;
+}
+
+export async function issueTickets(tx: Tx, orderId: string) {
+  return tx`insert into tickets (event_id, ticket_type_id, order_id, order_item_id, unit_no, holder_email, holder_name, price_cents)
+    select o.event_id, oi.ticket_type_id, o.id, oi.id, g, u.email, u.name, oi.unit_price_cents
+      from orders o join order_items oi on oi.order_id = o.id join users u on u.id = o.user_id
+      cross join lateral generate_series(1, oi.quantity) g
+     where o.id = ${orderId}
+     order by oi.ticket_type_id, g
+    returning *`;
+}
+
+export type Line = { tt: string; n: number; price: number };
+
+/**
+ * Writes an order for lines already merged, sorted by id and validated against LOCKED ticket type
+ * rows. Pending orders hold inventory; free orders are paid at once with tickets and no ledger row.
+ * Shared by POST /orders and waitlist promotion (step 06).
+ */
+export async function insertOrderLines(tx: Tx, p: { userId: string; event: { id: string; org_id: string }; lines: Line[];
+  source: 'api' | 'waitlist'; key: string | null; holdSeconds: number }) {
+  const total = p.lines.reduce((s, l) => s + l.n * l.price, 0);
+  const free = total === 0;
+  const [o] = free
+    ? await tx`insert into orders (user_id, event_id, org_id, status, total_cents, expires_at, paid_at, source, idempotency_key)
+        values (${p.userId}, ${p.event.id}, ${p.event.org_id}, 'paid', 0, clock_timestamp(), clock_timestamp(), ${p.source}, ${p.key})
+        returning *`
+    : await tx`insert into orders (user_id, event_id, org_id, status, total_cents, expires_at, source, idempotency_key)
+        values (${p.userId}, ${p.event.id}, ${p.event.org_id}, 'pending', ${total},
+                clock_timestamp() + make_interval(secs => ${p.holdSeconds}::float8), ${p.source}, ${p.key})
+        returning *`;
+  const tts = p.lines.map((l) => l.tt), ns = p.lines.map((l) => l.n), ps = p.lines.map((l) => l.price);
+  await tx`insert into order_items (order_id, ticket_type_id, quantity, unit_price_cents)
+    select ${o!.id}, v.tt, v.n, v.p from unnest(${tts}::text[], ${ns}::int[], ${ps}::bigint[]) as v(tt, n, p)`;
+  const moved = free
+    ? await tx`update ticket_types t set sold = t.sold + v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n)
+        where t.id = v.id and t.quantity - t.sold - t.held >= v.n returning t.id`
+    : await tx`update ticket_types t set held = t.held + v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n)
+        where t.id = v.id and t.quantity - t.sold - t.held >= v.n returning t.id`;
+  if (moved.length !== p.lines.length) throw err(409, 'sold_out', 'Not enough tickets left'); // belt; the caller checked
+  const tickets = free ? await issueTickets(tx, o!.id) : [];
+  const items = await itemsOf(tx, o!.id);
+  if (free) await emit(tx, p.event.org_id, 'order.paid', { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, false)) });
+  return { order: o!, items, tickets };
+}
+
+/** Caller holds the ORDER row lock and saw status = 'pending'. Releases the hold. */
+export async function releaseOrderLocked(tx: Tx, o: any, status: 'expired' | 'cancelled') {
+  const [row] = await tx`update orders set status = ${status}, updated_at = clock_timestamp()
+    where id = ${o.id} and status = 'pending' returning *`;
+  const items = await itemsOf(tx, o.id);
+  const ids = items.map((i) => i.ticket_type_id), ns = items.map((i) => i.quantity);
+  await lockTypes(tx, ids);
+  await tx`update ticket_types t set held = t.held - v.n from unnest(${ids}::text[], ${ns}::int[]) as v(id, n) where t.id = v.id`;
+  for (const id of ids) await promote(tx, id);
+  return { order: row!, items };
+}
+
+/** Step 06 replaces this body. Precondition: caller holds the ticket_types row lock for ttId. */
+export async function promote(_tx: Tx, _ttId: string): Promise<void> {}
+
+/** Expire one overdue pending order. wait=false (sweeper) skips rows another txn holds. */
+export async function expireOrder(sql: Sql, id: string, wait: boolean) {
+  return sql.begin(async (tx) => {
+    const [o] = wait
+      ? await tx`select id from orders where id = ${id} and status = 'pending' and expires_at <= clock_timestamp() for update`
+      : await tx`select id from orders where id = ${id} and status = 'pending' and expires_at <= clock_timestamp() for update skip locked`;
+    if (!o) return false;
+    await releaseOrderLocked(tx, o, 'expired');
+    return true;
+  });
+}
+
+/** Release every overdue hold of one event before selling (one indexed read when none). */
+export async function sweepEvent(sql: Sql, eventId: string) {
+  const due = await sql`select id from orders where event_id = ${eventId} and status = 'pending' and expires_at <= clock_timestamp()`;
+  for (const { id } of due) await expireOrder(sql, id, true);
+}

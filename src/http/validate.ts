@@ -45,7 +45,9 @@ export function instant(o: Record<string, unknown>, k: string, opts: Opt & { nul
   }
   try {
     if (v[16] === ":" && Number(v.slice(17, 19)) > 59) throw new Error("leap second"); // Temporal maps :60 to :59
-    return new Date(Temporal.Instant.from(v).epochMilliseconds); // rejects Feb 30, 24:00
+    const ms = Temporal.Instant.from(v).epochMilliseconds; // rejects Feb 30, 24:00
+    if (ms > 253402300799999) throw new Error('past 9999-12-31Z'); // would serialize as +010000-...
+    return new Date(ms);
   } catch {
     throw validation(`${k} is invalid`);
   }
