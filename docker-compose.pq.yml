@@ -1,0 +1,8 @@
+# Step 11 (post-quantum, branch pq-upgrade only). Override that turns the additive PQ features on.
+# Holds NO key material: the ML-DSA seed is generated once and persisted in app_config, or set GATEHOUSE_PQ_SIGNING_SEED
+# (32 bytes, base64url) in the environment. Use: docker compose -f docker-compose.yml -f docker-compose.pq.yml up -d --build
+services:
+  app:
+    environment:
+      PQ_WEBHOOK_SIGNING: "on"
+      PQ_TICKET_PROOF: "on"

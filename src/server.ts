@@ -8,12 +8,14 @@ import { runMigrations } from './migrate.ts';
 import { loadCursorKey } from './http/pagination.ts';
 import { accessDeps } from './services/auth.ts';
 import { startBackground } from './services/background.ts';
+import { initPq } from './crypto/pq.ts';
 
 const cfg = loadConfig();
 const sql = createSql(cfg);
 await connectWithRetry(sql);
 const applied = await runMigrations(sql, join(import.meta.dirname, '..', 'migrations'));
 const cursorKey = await loadCursorKey(sql);
+await initPq(sql, cfg); // step 11: no-op unless a PQ flag is on
 const app = await buildApp({ cfg, sql, cursorKey, access: accessDeps(sql) });
 app.log.info({ applied }, 'migrations applied');
 const stopBackground = startBackground({ cfg, sql, log: app.log });

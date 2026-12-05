@@ -10,6 +10,7 @@ import { ID_RE } from '../lib/ids.ts';
 import { assertApplies, lockPromo, normCode, redeem } from '../promo/core.ts';
 import { parseSeatLabels, resolveSeats, sellSeats } from '../seats/core.ts';
 import { priceUnit } from './pricing.ts';
+import { withProofs } from '../crypto/pq.ts';
 import { canSeeEvent, loadScope, visibleSql } from '../teams/scope.ts';
 import {
   emit, expireOrder, insertOrderLines, issueTickets, itemsFor, itemsOf, lockTypes, orderDto, releaseOrderLocked, sweepEvent,
@@ -111,7 +112,7 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
       });
       const r = await insertOrderLines(tx, { userId: uid, event: ev as any, lines, source: 'api', key, holdSeconds: cfg.orderHoldSeconds,
         promoId: promo?.id ?? null });
-      const text = JSON.stringify({ order: orderDto(r.order, r.items), tickets: r.tickets.map((t) => ticketDto(t)) });
+      const text = JSON.stringify({ order: orderDto(r.order, r.items), tickets: await withProofs(r.tickets.map((t) => ticketDto(t))) });
       // LAST statement: only successful responses are stored, so a failure never uses up its key.
       await tx`update idempotency_keys set response_status = 201, response_body = ${text}
         where user_id = ${uid} and scope = 'order' and key = ${key}`;
@@ -161,7 +162,7 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
         values (${o.org_id}, ${o.id}, 'payment', ${paid!.total_cents}, ${paid!.fees_cents}, ${paid!.tax_cents}, 'purchase')`;
       const order = orderDto(paid, items);
       await emit(tx, o.org_id, 'order.paid', { order, tickets: tickets.map((t) => ticketDto(t, false)) }, o.event_id);
-      return { ok: { order, tickets: tickets.map((t) => ticketDto(t)) } };
+      return { ok: { order, tickets: await withProofs(tickets.map((t) => ticketDto(t))) } };
     });
     if (out.e) throw out.e;
     return out.ok;
@@ -191,7 +192,9 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
     // D108: the buyer sees every ticket of the order, but a code only while they still hold it; org members see codes.
     const me = req.user!.email.toLowerCase();
     const mayCode = (t: any) => who !== 'buyer' || String(t.holder_email).toLowerCase() === me;
-    return { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, mayCode(t))) };
+    const dtos = tickets.map((t) => ticketDto(t, mayCode(t)));
+    // Step 11 (b): offline proofs only in the buyer's own view (D-Q7), never for org members.
+    return { order: orderDto(o, items), tickets: who === 'buyer' ? await withProofs(dtos) : dtos };
   });
 
   async function orderPage(rows: any[], limit: number, pc: { key: Buffer; tag: string; scope: string }) {
@@ -211,7 +214,8 @@ export function orderRoutes(app: FastifyInstance, { sql, cfg, cursorKey }: AppCt
     const { limit, after } = parsePage(req.query, pc);
     const rows = await sql`select * from tickets where lower(holder_email) = lower(${req.user!.email}) and seq > ${after}
       order by seq limit ${limit + 1}`;
-    return toPage(rows as any[], limit, pc, (t) => ticketDto(t));
+    const page = toPage(rows as any[], limit, pc, (t) => ticketDto(t));
+    return { ...page, items: await withProofs(page.items as any[]) };
   });
 
   app.get('/api/orgs/:orgId/orders', { config: { access: 'org:member' } }, async (req) => {

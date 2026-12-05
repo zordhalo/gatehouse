@@ -34,7 +34,7 @@ test('T04-55 GET order as buyer: pending has no tickets, paid has tickets with c
   assert.equal(paid.body.order.card_last4, '4242');
   assert.equal(paid.body.tickets.length, 2);
   for (const k of paid.body.tickets) {
-    assert.deepEqual(Object.keys(k).sort(), TICKET_KEYS);
+    assert.deepEqual(Object.keys(k).filter((x) => x !== 'proof').sort(), TICKET_KEYS); // `proof`: optional step 11 field (PQ_TICKET_PROOF)
     assert.match(k.id, /^tkt_[0-9a-f]{32}$|^[A-Za-z0-9_-]{8,}$/);
     assert.ok(k.code);
   }

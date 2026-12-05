@@ -6,6 +6,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
 import type { BgCtx } from '../services/background.ts';
+import { pq, WEBHOOK_CTX } from '../crypto/pq.ts';
 import { bareHost, guardedLookup, hostAllowed, isBlockedIp } from './ssrf.ts';
 
 const MAX_ATTEMPTS = 5;
@@ -16,7 +17,7 @@ const MAX_IN_FLIGHT = 50;
 export const sign = (secret: string, ts: string, body: string) => `sha256=${createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}`;
 
 /** POST once. Resolves the status (null: no response, timeout, blocked address). Never follows redirects, never reads the body. */
-export function post(rawUrl: string, body: string, headers: Record<string, string>, allowed: string[]): Promise<number | null> {
+export function post(rawUrl: string, body: string, headers: Record<string, string>, allowed: string[], tlsGroups?: string): Promise<number | null> {
   return new Promise((resolve) => {
     let u: URL;
     try { u = new URL(rawUrl); } catch { return resolve(null); }
@@ -26,6 +27,7 @@ export function post(rawUrl: string, body: string, headers: Record<string, strin
     if (!mod) return resolve(null);
     const req = mod.request(u, {
       method: 'POST', agent: false, lookup: guardedLookup(allowed) as any, signal: AbortSignal.timeout(TIMEOUT_MS),
+      ...(mod === https && tlsGroups ? { ecdhCurve: tlsGroups } : {}), // step 11 (c): never hybrid-only (validated at boot)
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'user-agent': 'Gatehouse-Webhooks/1', ...headers },
     }, (res) => { resolve(res.statusCode ?? null); res.destroy(); });
     req.on('error', () => resolve(null));
@@ -41,9 +43,19 @@ export async function webhookLoop({ cfg, sql, log }: BgCtx, signal: AbortSignal)
   async function deliver(d: any) {
     const body = JSON.stringify({ id: d.event_id, type: d.type, created_at: new Date(d.event_created_at).toISOString(), data: d.data });
     const ts = String(Math.floor(Date.now() / 1000));
-    const status = await post(d.url, body, {
+    const headers: Record<string, string> = {
       'x-gatehouse-timestamp': ts, 'x-gatehouse-signature': sign(d.secret, ts, body), 'x-gatehouse-event': d.type, 'x-gatehouse-delivery': d.id,
-    }, cfg.webhookAllowedHosts);
+    };
+    if (pq.webhookSigning && pq.signer) {
+      try {
+        const sig = await pq.signer.sign(WEBHOOK_CTX, Buffer.from(`${ts}.${body}`)); // exactly the HMAC input, as bytes
+        headers['x-gatehouse-signature-pq'] = `ml-dsa-65=${sig.toString('base64url')}`;
+        headers['x-gatehouse-key-id'] = pq.signer.kid;
+      } catch (e: any) {
+        log.warn({ kid: pq.signer.kid, errCode: e?.code }, 'pq signing failed; sending HMAC only');
+      }
+    }
+    const status = await post(d.url, body, headers, cfg.webhookAllowedHosts, cfg.webhookTlsGroups);
     const ok = status !== null && status >= 200 && status < 300;
     const n = d.attempts as number;
     const state = ok ? 'delivered' : n >= MAX_ATTEMPTS ? 'failed' : 'pending';

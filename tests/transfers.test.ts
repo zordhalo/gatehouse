@@ -7,7 +7,7 @@ import {
   getOrder, getTicket, meTickets, paySeats, seatedEvent, startEventInPast, subscribe, ticketDb, transfer, transferFixture, transferredOutbox,
 } from './seats-transfers-helpers.ts';
 
-const strip = (k: any) => { const { code, holder_email, transfer_count, ...rest } = k; return rest; };
+const strip = (k: any) => { const { code, holder_email, transfer_count, proof, ...rest } = k; return rest; }; // proof: step 11, per code
 
 /** The ticket's current code, straight from the DB (the transfer response deliberately omits it). */
 const codeOf = (ticketId: string) => psql(`select code from tickets where id = '${ticketId}'`);

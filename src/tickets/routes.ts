@@ -2,6 +2,7 @@
 // "Holder" = the authenticated user whose email equals tickets.holder_email, ignoring case (D107).
 // Lock order (a strict subsequence of the global one): event FOR SHARE -> ticket FOR UPDATE -> webhook rows.
 import type { FastifyInstance } from 'fastify';
+import { withProofs } from '../crypto/pq.ts';
 import type { AppCtx } from '../app.ts';
 import { tx as withTx } from '../db.ts';
 import { err, notFound, validation } from '../errors.ts';
@@ -19,7 +20,7 @@ export function ticketRoutes(app: FastifyInstance, { sql }: AppCtx) {
     if (!ID_RE.test(id)) throw notFound();
     const [t] = await sql`select * from tickets where id = ${id}`;
     if (!t || !isHolder(t, req.user!.email)) throw notFound();
-    return { ticket: ticketDto(t) };
+    return { ticket: (await withProofs([ticketDto(t)]))[0] }; // holder only: proof when PQ_TICKET_PROOF is on
   });
 
   app.post('/api/tickets/:ticketId/transfer', auth, async (req) => {
