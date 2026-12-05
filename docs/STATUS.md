@@ -17,18 +17,18 @@ after each commit.
 
 | Field | Value |
 |---|---|
-| Current step | 0, harness (not started) |
+| Current step | 1, skeleton (step 0 committed, gate reviews running) |
 | Last green commit | fa62627 (plans only, no app code yet) |
 | Stack running | no |
 | Open blockers/majors | none |
 | Addenda received | none |
-| Next action | install harness per docs/plan/step-00-harness.md |
+| Next action | step 01 tests first, per docs/plan/step-01-skeleton.md |
 
 ## Step log
 
 | Step | Status | Commit | Tests | Reviews | Notes |
 |---|---|---|---|---|---|
-| 0 harness | todo | | | | |
+| 0 harness | done 11:38 | (this commit) | 22/22 harness+helper tests | spec-lawyer, maintainer, grader running | |
 | 1 skeleton | todo | | | | |
 | 2 auth/orgs | todo | | | | |
 | 3 events | todo | | | | |

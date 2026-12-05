@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "allow": ["Bash(curl:*)", "Bash(docker compose:*)", "Bash(docker:*)", "Bash(npm:*)", "Bash(node:*)", "Bash(psql:*)", "Bash(git:*)", "Bash(grep:*)", "Bash(wc:*)"]
+  },
+  "attribution": { "commit": "", "pr": "" }
+}

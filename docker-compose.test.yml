@@ -1,0 +1,8 @@
+# Test override: short holds and fast webhook retries. Use: npm run stack:test
+services:
+  app:
+    environment:
+      ORDER_HOLD_SECONDS: "3"
+      WEBHOOK_RETRY_BASE_SECONDS: "1"
+      WEBHOOK_ALLOWED_HOSTS: "host.docker.internal"
+    extra_hosts: ["host.docker.internal:host-gateway"]
