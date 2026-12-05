@@ -1,6 +1,7 @@
 // Token and membership lookups used by the access hooks (one indexed probe each).
 import type { Sql } from '../db.ts';
 import type { AccessDeps, Role, User } from '../http/access.ts';
+import { loadScope } from '../teams/scope.ts';
 
 export function accessDeps(sql: Sql): AccessDeps {
   return {
@@ -15,5 +16,6 @@ export function accessDeps(sql: Sql): AccessDeps {
       const [m] = await sql<{ role: Role }[]>`select role from memberships where org_id = ${orgId} and user_id = ${userId}`;
       return m?.role ?? null;
     },
+    scope: (orgId, userId) => loadScope(sql, orgId, userId),
   };
 }

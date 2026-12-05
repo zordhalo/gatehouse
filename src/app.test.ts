@@ -30,6 +30,7 @@ async function mk(extra?: (app: any) => void) {
         if (orgId !== ORG) return null;
         return userId === 'usr_owner' ? 'owner' : 'staff';
       },
+      scope: async () => ({ owner: false, all: true, covered: [], led: [], leadRoots: [] }), // staff in no team
     },
   };
   const app = await buildApp(ctx, { logger: false });

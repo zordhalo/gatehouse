@@ -80,6 +80,17 @@ export async function buildApp(ctx: AppCtx, o: { logger?: boolean | object } = {
     if (e?.code === '23514' && e?.constraint_name === 'tt_no_oversell') {
       return reply.code(409).send(errorBody('sold_out', 'Not enough tickets left')); // the inventory backstop fired
     }
+    // Teams backstops (Addendum A): the team was deleted or the user left the org between check and write.
+    if (e?.code === '23503' && ['events_team_fk', 'team_memberships_member_fk', 'team_memberships_team_fk', 'teams_parent_fk'].includes(e?.constraint_name)) {
+      return reply.code(404).send(errorBody('not_found', 'Resource not found'));
+    }
+    if (e?.code === '23514' && e?.constraint_name === 'teams_path_depth') {
+      return reply.code(400).send(errorBody('team_too_deep', 'Teams nest at most 5 levels deep'));
+    }
+    // A lock or statement timeout is load, not a bug: 503, retryable, nothing was written (steps 5-7 gate C1).
+    if (e?.code === '55P03' || e?.code === '57014') {
+      return reply.code(503).send(errorBody('unavailable', 'Busy, try again'));
+    }
     if (typeof e?.code === 'string' && /^22/.test(e.code)) {
       return reply.code(400).send(errorBody('validation_error', 'Invalid request')); // PG data exception
     }

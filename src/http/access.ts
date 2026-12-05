@@ -7,20 +7,24 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { forbidden, notFound, unauthenticated } from '../errors.ts';
 import { ID_RE } from '../lib/ids.ts';
+import { isLead, OWNER_SCOPE, type Scope } from '../teams/scope.ts';
 
-export type Access = 'public' | 'optional' | 'auth' | 'org:member' | 'org:owner';
-const ACCESS: readonly Access[] = ['public', 'optional', 'auth', 'org:member', 'org:owner'];
+// org:lead (Addendum A) = an owner, or staff who lead at least one team: ledger and webhook routes.
+export type Access = 'public' | 'optional' | 'auth' | 'org:member' | 'org:lead' | 'org:owner';
+const ACCESS: readonly Access[] = ['public', 'optional', 'auth', 'org:member', 'org:lead', 'org:owner'];
 export type Role = 'owner' | 'staff';
 export interface User { id: string; email: string; name: string; created_at: Date | string }
 
 export interface AccessDeps {
   authenticate(tokenHash: Buffer): Promise<User | null>;
   membership(orgId: string, userId: string): Promise<Role | null>;
+  /** Team scope of a staff member (owners never call it). */
+  scope(orgId: string, userId: string): Promise<Scope>;
 }
 
 declare module 'fastify' {
   interface FastifyContextConfig { access?: Access }
-  interface FastifyRequest { user?: User; tokenHash?: Buffer; org?: { id: string; role: Role } }
+  interface FastifyRequest { user?: User; tokenHash?: Buffer; org?: { id: string; role: Role }; scope?: Scope }
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/i;
@@ -51,13 +55,15 @@ export function installAccess(app: FastifyInstance, deps: AccessDeps): void {
       throw unauthenticated();
     }
     // Org membership is checked here too (not preValidation) so 404/403 beat body parse 400/413.
-    if (access !== 'org:member' && access !== 'org:owner') return;
+    if (!access.startsWith('org:')) return;
     const orgId = (req.params as any)?.orgId;
     if (typeof orgId !== 'string' || !ID_RE.test(orgId)) throw notFound();
     const role = await deps.membership(orgId, req.user!.id);
     if (!role) throw notFound();
     if (access === 'org:owner' && role !== 'owner') throw forbidden();
     req.org = { id: orgId, role };
+    req.scope = role === 'owner' ? OWNER_SCOPE : await deps.scope(orgId, req.user!.id);
+    if (access === 'org:lead' && !isLead(req.scope)) throw forbidden();
   });
 
 }
