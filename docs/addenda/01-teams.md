@@ -75,3 +75,39 @@ Events gain an optional `team_id`, settable on create and update, and returned o
 | --- | --- |
 | 400 | `team_too_deep`, `team_cycle` |
 | 409 | `team_not_empty`, `already_member` |
+
+---
+
+# Analysis (builder, 13:05 ET)
+
+## What we have today (commit 4a0db46)
+- Org roles are only `owner` / `staff` (`memberships`). Access kinds: `public`, `auth`, `org:member`, `org:owner` (`src/http/access.ts`), checked in `onRequest`.
+- Every `org:member` route assumes "member of the org => sees every event of the org". No team concept anywhere; events have no `team_id`.
+- Refunds: `org:member` + `requireOwner` after the order lookup. Ledger and all webhook routes: `org:owner`.
+- Outbox `emit()` fans out to every webhook of the org subscribed to the type (no per-webhook owner).
+- Shared choke points already exist, which is what makes this tractable: `loadEvent()` (events routes), `orgEvent()` (check-in, attendees, CSV, covers), `orderAccess()` (order detail), the refund lookup, three list queries (org events, org orders, attendees + CSV), ledger, and `emit()`/`emitMany()`.
+
+## Gap table
+| # | Addendum rule | Kind | Today | Needed | Code areas | Flags |
+|---|---|---|---|---|---|---|
+| 1 | 7 team routes (CRUD + members) | NEW route | none | new module `src/teams/` | routes, migration 009 | [S] |
+| 2 | `team_id` on events (create/update, returned everywhere) | NEW field | none | column + DTO + create/PATCH rules | events routes, dto, migration | [S] |
+| 3 | Depth <= 5, `team_too_deep`, `team_cycle`, `team_not_empty` | NEW error codes | none | `src/errors.ts` + tree checks | teams service | [C] |
+| 4 | Rule 1: must be org member to join (else 404) | NEW rule | n/a | membership check | teams members route | [S] |
+| 5 | Rules 3/4/6/7: staff in >= 1 team see only covered events | CHANGED rule | staff see all | per-request scope; filter every event-scoped route | access.ts + the shared loaders | [S] |
+| 6 | Rule 8: hidden events are 404 on every event-scoped route; lists filtered | CHANGED rule | n/a | 404 in loaders; WHERE fragment in 4 lists + ledger | events, orders, attendees, covers, refunds | [S] |
+| 7 | Rule 5 / Leads: refunds by leads of the event | CHANGED rule | owner only | owner OR leads(event) | refunds route | [S] |
+| 8 | Leads view ledger filtered to led events, summary too | CHANGED rule | owner only | lead-filtered query in the same snapshot | ledger route | [S] |
+| 9 | Leads manage own webhooks; delivery filtered "when the event fires" | CHANGED rule | owner only, fan-out to all | `webhooks.created_by`, emit() filters lead webhooks by event team at emit time | webhooks routes, emit/emitMany + all call sites | [C][S] |
+| 10 | Managing teams: owner roots; leads create children; first/last-team rules (owner only) | NEW rule | n/a | permission logic + locking | teams service | [C][S] |
+| 11 | Removing a user from the org removes their team memberships | CHANGED rule | member DELETE | cascade in the same tx | orgs routes | [C] |
+| 12 | Changing `team_id`: owner, or lead of current AND new team; leads can't set null | NEW rule | n/a | PATCH event branch | events routes | [S] |
+| 13 | Public routes and buyers unaffected | CLARIFICATION | n/a | must stay green (regression) | orders/me, public events, waitlist | |
+
+## First read of the risk
+- Biggest surface is #5/#6 (every org route). Mitigation: compute `req.scope` once per request after the membership check and enforce it ONLY in the shared loaders and one SQL fragment, never per route.
+- Biggest correctness risk is #9 (exactly-once delivery must still hold, and "when the event fires" must be evaluated in the business transaction).
+- Concurrency: tree mutations (cycle/depth races), last-team removal, event move vs team delete. Candidate protocol: every team-tree and team-membership mutation locks the org row (`FOR NO KEY UPDATE`), which member mutations already use.
+- Perf: lists gain one extra predicate on `events.team_id`; scope is one query per org request.
+
+Research notes: `docs/research/addendum-01/` (data model, access impact, spec lawyer + test matrix, leads/ledger/webhooks). Plan: `docs/plan/step-A1-teams.md`.
