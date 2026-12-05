@@ -17,12 +17,12 @@ after each commit.
 
 | Field | Value |
 |---|---|
-| Current step | 2, auth and orgs (step 1 committed, gate reviews running) |
-| Last green commit | step 1 skeleton (see git log) |
+| Current step | 5, refunds/ledger/cancel cascade (step 4 committed, gate reviews running) |
+| Last green commit | feat(step4) + step 2/3 gate fixes: 289 tests green (suite + step 2/3 grader files), slow expiry 5/5 with ORDER_HOLD_SECONDS=3 |
 | Stack running | yes, `docker compose up -d --build`, health 200 in ~8 s |
 | Open blockers/majors | none |
 | Addenda received | none |
-| Next action | step 02 tests first, per docs/plan/step-02-auth-orgs.md; apply step-00 Spec Lawyer findings (D21 zero-amount ledger, codes visible to holder, 11th login 429, bad ids 404) |
+| Next action | step 05 tests first per docs/plan/step-05-*.md; refunds write a ledger row even at 0 cents (step-0 Spec Lawyer, D21); extend scripts/check-invariants.sql (I1/I2 flag step-3 test fixtures that poke counters via psql: ignore ticket types with no orders) |
 
 ## Step log
 
@@ -30,9 +30,9 @@ after each commit.
 |---|---|---|---|---|---|
 | 0 harness | done 11:38 | (this commit) | 22/22 harness+helper tests | spec-lawyer, maintainer, grader running | |
 | 1 skeleton | done 12:10 | (this commit) | 18 unit + 6 black-box + shell rows T01-14..21,24 by hand | spec-lawyer, adversary, chaos, maintainer running | T01-22 boot race and T01-23 cut (late) |
-| 2 auth/orgs | todo | | | | |
-| 3 events | todo | | | | |
-| 4 orders | todo | | | | |
+| 2 auth/orgs | done 12:00 | feat(step2) | 37 black-box + conc | gate clean (0 blocker/major), minors fixed | |
+| 3 events | done 12:07 | feat(step3) | 56 + 33 grader | gate clean, 2 minors fixed in step 4 commit | |
+| 4 orders | done 13:25 | feat(step4) | 60 new (orders, payments, reads, conc, slow) | gate running | invariants script I1-I6 |
 | 5 refunds/ledger | todo | | | | |
 | 6 waitlist | todo | | | | |
 | 7 check-in/CSV/covers | todo | | | | |

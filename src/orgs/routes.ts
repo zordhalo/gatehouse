@@ -89,7 +89,7 @@ export function orgRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     // The caller's ownership was decided at arrival (snapshot), so when two owners demote each
     // other at once, the loser sees last_owner (409), not 403.
     await sql.begin(async (tx) => {
-      await tx`select id from orgs where id = ${orgId} for update`;
+      await tx`select id from orgs where id = ${orgId} for no key update`; // no key: event inserts (FK key share) stay unblocked
       const [m] = await tx`select role from memberships where org_id = ${orgId} and user_id = ${userId}`;
       if (!m) throw notFound();
       if (m.role === 'owner' && r !== 'owner') {
@@ -106,7 +106,7 @@ export function orgRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
     const userId = await target(req);
     const orgId = req.org!.id;
     await sql.begin(async (tx) => {
-      await tx`select id from orgs where id = ${orgId} for update`;
+      await tx`select id from orgs where id = ${orgId} for no key update`; // no key: event inserts (FK key share) stay unblocked
       const [m] = await tx`select role from memberships where org_id = ${orgId} and user_id = ${userId}`;
       if (!m) throw notFound();
       if (m.role === 'owner') {

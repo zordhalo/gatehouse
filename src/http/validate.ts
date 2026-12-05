@@ -21,7 +21,7 @@ export function str(o: Record<string, unknown>, k: string, opts: Opt & { min?: n
   if (v === undefined && opts.optional) return undefined;
   const bad = opts.err ?? validation(`${k} is invalid`);
   if (typeof v !== 'string') throw bad;
-  if (v.includes('\u0000')) throw bad;
+  if (v.includes('\u0000') || !v.isWellFormed()) throw bad; // lone surrogates would store as U+FFFD
   // Lengths count code points (like Postgres char_length), so one emoji is one character.
   const n = v.length > 4 * (opts.max ?? 1000) ? Infinity : [...v].length;
   if (n < (opts.min ?? 1) || n > (opts.max ?? 1000)) throw bad;

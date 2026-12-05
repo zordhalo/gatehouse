@@ -15,3 +15,13 @@
 | 1 | spec-lawyer | major | no verify-step01.sh; shell rows T01-14..21,24 only run by hand | scripts/ | open: rows verified by hand 12:10 (health 8 s, restart, db restart, SIGTERM 0, uid 1000, no leaks); script deferred to step 10 |
 | 1 | maintainer | major | app.ts holds parser/error handler/logger; tests misfiled | src/app.ts, src/lib/ids.test.ts | deferred: cosmetic split, step 10 if time |
 | 1 | maintainer | major | README/DECISIONS paths and step-01 decisions missing | README.md, DECISIONS.md | open: step 10 docs pass |
+| 2 | all four | none | gate clean: 0 blocker/major; 14 races, 32 grader tests green | docs/reviews/step-02-*.md | n/a |
+| 2 | chaos | minor | org row FOR UPDATE blocks FK key-share from event inserts | src/orgs/routes.ts | fixed: FOR NO KEY UPDATE |
+| 2 | adversary | minor | lone surrogate in names stored as U+FFFD | src/http/validate.ts | fixed: isWellFormed (tsconfig es2024) |
+| 2 | chaos | minor | owner swap gave 403 not 409 in 1/40 rounds under load | src/orgs/routes.ts | accepted: sequential arrival (D49) |
+| 2 | spec-lawyer | note | 11th login is 429 (D47) | src/auth/routes.ts | accepted |
+| 3 | all three | none | gate clean: 0 blocker/major; 33 grader tests green | docs/reviews/step-03-*.md | n/a |
+| 3 | spec-lawyer+adversary | minor | unknown ?org= skipped limit/cursor checks | src/events/routes.ts | fixed (D57) |
+| 3 | spec-lawyer+adversary | minor | year 9999 instant serialized as +010000 | src/http/validate.ts | fixed (D57) |
+| 3 | adversary | minor | public event exposes opaque org_id | src/events/dto.ts | accepted: opaque id, no oracle |
+| 2-3 | spec-lawyer | minor | spec-checklist rows unticked | docs/spec-checklist.md | open: step 10 docs pass |
