@@ -44,9 +44,8 @@ export function ticketRoutes(app: FastifyInstance, { sql }: AppCtx) {
       if (t.status === 'checked_in') throw err(409, 'ticket_checked_in', 'Ticket is already checked in');
       if (t.transfer_count >= 3) throw err(409, 'transfer_limit_reached', 'Transfer limit reached');
 
-      // New code kills the old one (check-in with it now 404s); the previous holder's name must not follow the ticket.
+      // New code kills the old one (check-in with it now 404s). The spec lists what changes: holder_email, code, transfer_count.
       const [u] = await tx`update tickets set holder_email = ${to},
-          holder_name = coalesce((select name from users where email_norm = lower(${to})), ''),
           code = replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
           transfer_count = transfer_count + 1
         where id = ${id} and status = 'valid' and transfer_count < 3 returning *`;

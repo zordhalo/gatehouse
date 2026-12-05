@@ -117,15 +117,16 @@ export async function insertOrderLines(tx: Tx, p: { userId: string; event: { id:
     select ${o!.id}, v.tt, v.n, v.p, v.d, v.f, v.x
     from unnest(${tts}::text[], ${ns}::int[], ${p.lines.map((l) => l.price)}::bigint[], ${p.lines.map((l) => l.discount)}::bigint[],
                 ${p.lines.map((l) => l.fee)}::bigint[], ${p.lines.map((l) => l.tax)}::bigint[]) as v(tt, n, p, d, f, x)`;
+  // Seated lines claim their exact seats FIRST: an unavailable seat is 409 seat_unavailable (D105), never sold_out,
+  // and rolls everything back. The ticket type rows are already locked by the caller.
+  for (const l of p.lines) if (l.seats?.length) await claimSeats(tx, o!.id, l.tt, l.seats);
   const moved = free
     ? await tx`update ticket_types t set sold = t.sold + v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n)
         where t.id = v.id and t.quantity - t.sold - t.held >= v.n returning t.id`
     : await tx`update ticket_types t set held = t.held + v.n from unnest(${tts}::text[], ${ns}::int[]) as v(id, n)
         where t.id = v.id and t.quantity - t.sold - t.held >= v.n returning t.id`;
   if (moved.length !== p.lines.length) throw err(409, 'sold_out', 'Not enough tickets left'); // belt; the caller checked
-  // Seated lines: claim the exact seats (409 seat_unavailable rolls everything back); a free order sells them at once.
-  for (const l of p.lines) if (l.seats?.length) await claimSeats(tx, o!.id, l.tt, l.seats);
-  if (free && p.lines.some((l) => l.seats?.length)) await sellSeats(tx, o!.id);
+  if (free && p.lines.some((l) => l.seats?.length)) await sellSeats(tx, o!.id); // a free order sells its seats at once
   const tickets = free ? await issueTickets(tx, o!.id) : [];
   const items = await itemsOf(tx, o!.id);
   if (free) await emit(tx, p.event.org_id, 'order.paid', { order: orderDto(o, items), tickets: tickets.map((t) => ticketDto(t, false)) }, p.event.id);
