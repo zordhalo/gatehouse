@@ -200,19 +200,19 @@ Last recorded results are in [docs/STATUS.md](docs/STATUS.md). The review report
 
 `npm run seed` builds the load dataset through the public API (1 org, 100 published events, 10,000 tickets, 5,000 payment ledger entries) and writes `scripts/.seed.json` (gitignored, holds bearer tokens). `npm run load` then drives each measured route at 50 connections and prints exact p50, p95 and p99. It exits 1 on any p95 of 500 ms or more, any 5xx or any transport error.
 
-Measured 2026-12-05 ~14:20 ET on a laptop (Apple Silicon, 16 GB, Docker via Colima), after `npm run seed` (1 org,
+Measured 2026-12-05 ~14:45 ET (after Addendum B: fees, tax, promo codes and seats in the order path) on a laptop (Apple Silicon, 16 GB, Docker via Colima), after `npm run seed` (1 org,
 100 published events, 5,000 paid 2-ticket orders = 10,000 tickets and 5,000 ledger entries) and `VACUUM (ANALYZE)`,
 with `npm run load`: 50 concurrent connections, 15 s per route after a 2 s warm-up, default list `limit`, as the org owner.
 
 | route | requests | p50 ms | p95 ms | p99 ms | non-2xx |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| public event list | 61238 | 11.3 | 18.8 | 32.2 | 0 |
-| public event detail | 129852 | 4.7 | 11.2 | 25.2 | 0 |
-| order detail | 123721 | 5.3 | 11.5 | 18.1 | 0 |
-| org order list | 49834 | 13.9 | 23.4 | 35.4 | 0 |
-| attendee list | 55324 | 11.0 | 27.5 | 51.7 | 0 |
-| ledger | 65228 | 10.9 | 18.2 | 26.2 | 0 |
-| order creation | 13506 | 48.2 | 104.4 | 145.8 | 0 |
+| public event list | 68410 | 10.1 | 17.1 | 27.2 | 0 |
+| public event detail | 190130 | 3.7 | 6.2 | 8.2 | 0 |
+| order detail | 175171 | 4.0 | 7.1 | 9.3 | 0 |
+| org order list | 43801 | 15.5 | 25.9 | 50.2 | 0 |
+| attendee list | 52559 | 12.1 | 26.8 | 50.5 | 0 |
+| ledger | 44506 | 15.6 | 28.2 | 43.7 | 0 |
+| order creation | 10288 | 59.6 | 152.2 | 262.6 | 0 |
 
 Every route is well under the 500 ms p95 budget. Team-filtered lists (staff in teams) add one indexed predicate on
 `events.team_id`; the research measurement of those queries on the same dataset was under 2 ms each
@@ -247,6 +247,40 @@ concurrency. Decisions D81-D96 in [DECISIONS.md](DECISIONS.md); raw addendum, an
 
 **Limitation.** A team that holds a cancelled event can't be deleted (cancelled events can't be edited, so the event can't
 leave the team).
+
+## Promo codes, fees and tax, reserved seats, transfers (Addendum B)
+
+**Fees and tax.** Ticket types carry `fee_cents`, events carry `tax_rate_bps`. Each ticket is priced when its order is
+created and keeps `price_paid_cents` (price minus any promo discount), `fee_cents` and `tax_cents` forever:
+`tax = round_half_up((price_paid + fee) × bps / 10000)`, rounded **per ticket** in exact integer math
+(`src/orders/pricing.ts`, unit-tested against the half cases). Orders return `subtotal_cents`, `discount_cents`,
+`fees_cents`, `tax_cents` and `total_cents` (each the sum over the tickets). An order is free only when its whole total
+is 0. A refund returns `price_paid + tax` per ticket (fees are kept); cancelling an event returns everything, fees
+included. Every void ticket records `refunded_cents`, and the ledger `summary` gains `fees_cents` and `tax_cents` (fees and
+tax charged and not refunded). Later price, fee or tax changes never touch existing orders.
+
+**Promo codes.** Per event, case-insensitive, `percent` or `amount`, optional cap, time window and eligible ticket types.
+One redemption per order, once per user while their order is pending or paid (a partial unique index makes that a database
+guarantee), released when an order expires or is cancelled, never by a refund. Redemption runs under the promo row lock
+in the global lock order (idempotency row, event, orders, promo, ticket types, seats, tickets), with a guarded increment
+and a CHECK as backstops, so the cap holds under any concurrency. The code is part of the idempotency body.
+
+**Reserved seats.** A ticket type created with `seats` is seated: one row per seat in `seats`, `quantity` = seat count,
+so the existing `sold`/`held` counters, invariants and waitlist keep working. Orders send `seats` per line; every seat
+change happens under the ticket type row lock with a guarded update, and a unique index on live tickets per seat is the
+last backstop: a seat is never held or sold twice and overlapping orders get `409 seat_unavailable`, never a 500. Freed
+seats go to the waitlist first. The public seat map (`GET /api/events/{id}/ticket-types/{ttId}/seats`) sweeps expired
+holds first. Check-in, attendee lists and the CSV export show the seat (export column after `ticket_type`).
+
+**Transfers.** The current holder (email match, ignoring case) can pass a valid ticket on up to 3 times while the event
+is published and not started. A transfer changes `holder_email`, issues a new `code` (the old one stops working at once)
+and fires `ticket.transferred`. Everything happens in one transaction on the locked ticket row, so a transfer racing a
+check-in, a refund or another transfer has exactly one winner. Only the current holder and org members see a ticket's
+code; the buyer still sees every ticket of their order, without the code of tickets someone else now holds.
+
+Decisions D97-D111 in [DECISIONS.md](DECISIONS.md); raw addendum, gap analysis and plan in
+[docs/addenda/02-promo-fees-seats-transfers.md](docs/addenda/02-promo-fees-seats-transfers.md) and
+[docs/plan/step-B1-promo-fees-seats-transfers.md](docs/plan/step-B1-promo-fees-seats-transfers.md).
 
 ## Security notes
 

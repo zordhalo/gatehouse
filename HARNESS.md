@@ -30,7 +30,8 @@ How Gatehouse was built with a coding agent in one day (Dec 5, 2026, from 10:45 
 | `docs/addendum-playbook.md` | The procedure used to absorb a spec addendum. |
 | `docs/plan/README.md`, `docs/plan/step-*.md` | Master build plan and one plan per step, each with a test matrix (ids like `T04-12`) and its review gate. |
 | `docs/plan/review-protocol.md` | The seven reviewer personas, severity scale, spawn prompt template. |
-| `docs/plan/addenda.md`, `docs/plan/step-A1-teams.md` | How addenda are absorbed, and the plan for Addendum A. |
+| `README.md` | Run, architecture, tests, performance, security notes, known limitations. |
+| `docs/plan/addenda.md`, `docs/plan/step-A1-teams.md`, `docs/plan/step-B1-promo-fees-seats-transfers.md` | How addenda are absorbed, and the plan for Addendum A. |
 | `docs/research/*` | Pre-build research notes (schema and concurrency, security, time zones and webhooks, harness skeletons, stack performance), the locked-decisions file `00-build-plan.md`, and `addendum-01/` research for Addendum A. |
 | `docs/STATUS.md` | Handoff file: current step, last green commit, resume prompt. Lets a fresh session or another account continue. |
 | `docs/reviews/*` | One report per reviewer per gate, plus the Grader's kept test suites (`step-*-grader.test.ts`). |
@@ -95,6 +96,7 @@ Times are commit times where a gate has none of its own. Gate reports carry the 
 | Addendum | Received | Merged | Minutes | Notes |
 | --- | --- | --- | --- | --- |
 | A: Teams (nested teams, team-scoped event access, leads) | 12:59 ET (raw text committed alone as `c754d87`) | Merged ~14:15 ET (see git log `feat(addendum-01)`) | ~76 min | Built in parallel lanes: builder (schema, scope, visibility, leads, webhook fan-out), B1 (team routes), T1/T2 (test suites, 145 tests), D1 (docs); 703-test suite green on a fresh boot. Gap analysis and plan at 13:10 (`2460345`). Adds routes, `team_id` on events, three error codes (`team_too_deep`, `team_cycle`, `team_not_empty`) and changes the access rule on every event-scoped route, refunds, the ledger and webhooks. 46 rules classified into checklist section `ADD-1`. Changed base rules are listed in `docs/research/addendum-01/03-spec-lawyer.md` section 2. |
+| B: Promo codes, fees and tax, reserved seats, transfers | 14:00 ET (raw text committed alone as `c378bdb`) | Merged ~14:40 ET (`4d23794`, `8ff1f00`) | ~40 min | Four research agents (pricing, promo, seats, transfers + spec lawyer) then parallel lanes: builder (migration 010, pricing, core wiring), three module agents (`src/promo`, `src/seats`, `src/tickets`), two test writers (128 tests). Full suite 866 pass + 41 test-stack tests; fresh boot 3 s. |
 
 ## Guardrails that mattered
 
