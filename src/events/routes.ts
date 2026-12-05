@@ -7,7 +7,7 @@ import type { Tx } from '../db.ts';
 import { err, notFound, validation } from '../errors.ts';
 import { requireOwner } from '../http/access.ts';
 import { parsePage, toPage } from '../http/pagination.ts';
-import { bodyObject, instant, int, queryStr, str } from '../http/validate.ts';
+import { bodyObject, instant, int, str } from '../http/validate.ts';
 import { ID_RE } from '../lib/ids.ts';
 import { localToUtc, validTimeZone } from '../lib/time.ts';
 import { cancelEvent } from './cancel.ts';
@@ -173,7 +173,9 @@ export function eventRoutes(app: FastifyInstance, { sql, cursorKey }: AppCtx) {
 
   // Public: published events only; drafts, cancelled and unknown ids are all the same 404.
   app.get('/api/events', { config: { access: 'public' } }, async (req) => {
-    const slug = queryStr(req.query, 'org', 1000);
+    // Any string slug that names no org (unknown, malformed, NUL) is an empty list; only arrays are 400.
+    const slug = (req.query as Record<string, unknown>)?.org;
+    if (slug !== undefined && typeof slug !== 'string') throw validation('org is invalid');
     let orgId: string | null = null;
     if (slug !== undefined) {
       const [o] = SLUG.test(slug) ? await sql`select id from orgs where slug = ${slug}` : [];

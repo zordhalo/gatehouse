@@ -68,3 +68,10 @@ Status: entries are written before or during the step that implements them. Each
 - **D50. Trailing whitespace on `Authorization` is accepted**: RFC 9110 strips optional whitespace from field values before the server sees them.
 - **D51. ASCII-only emails**, compared case-insensitively via a generated `email_norm` column with a unique constraint (closes the duplicate-register race).
 - **D52. A path that can't be decoded (bad percent-encoding) is 404 `not_found`**, the same as any malformed id.
+
+## Step 03 (events, ticket types, time zones)
+
+- **D53. Time zones via Temporal** (built into Node 26): `PlainDateTime.from(local, {overflow:'reject'})` then `toZonedDateTime(tz, {disambiguation:'earlier'})`; if the zoned result doesn't round-trip to the same wall clock the time is in a DST gap (400 `invalid_local_time`); an overlap resolves to the earlier instant. Seconds `:60` are rejected by hand because Temporal maps leap seconds to `:59`. Zone names are checked with a shape regex plus `Intl.DateTimeFormat`, then stored and echoed exactly as sent.
+- **D54. Local times are stored as text** so they're echoed byte for byte; `starts_at`/`ends_at` are computed once in the app and stored as `timestamptz`.
+- **D55. Ticket type edits lock event (share) then the ticket type row (update)**, the same order buyers use; lowering `quantity` is a guarded `UPDATE ... WHERE sold + held <= qty` (409 `quantity_below_sold`), with `CHECK (sold + held <= quantity)` as the backstop.
+- **D56. Public `?org=`**: any string that names no org (unknown, malformed, NUL) gives an empty 200 list; only a repeated `org` param is 400. Cursors are scoped to the filter, so an unfiltered cursor can't be replayed with `?org=`.
